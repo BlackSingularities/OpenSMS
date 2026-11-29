@@ -1,14 +1,27 @@
-# OpenSMS
+<!-- header:start -->
+<h1 align="center">OpenSMS</h1>
 
-<!-- posters:start -->
 <p align="center">
-  <img src="docs/posters/android.png" alt="OpenSMS – Android" width="460">
+  <a href="https://redzikowski.com/portfolio/opensms"><img src="docs/readme/icon.png" alt="OpenSMS" width="128" height="128"></a>
 </p>
 
-<p align="center"><a href="https://redzikowski.com/portfolio/opensms">redzikowski.com/portfolio/opensms</a></p>
-<!-- posters:end -->
+<p align="center">
+  <strong>Wiadomości, które zostają w telefonie. SMS, MMS i rozmowy grupowe bez reklam, śledzenia i cudzych serwerów.</strong><br>
+  <em>Messages that stay on your phone. SMS, MMS and group chats without ads, tracking or third-party servers.</em>
+</p>
 
-<img src="artwork/app-icon.png" alt="OpenSMS" width="128" />
+<p align="center">
+  <a href="https://redzikowski.com/portfolio/opensms"><img alt="download" src="https://img.shields.io/github/v/release/BlackSingularities/OpenSMS?label=download&color=fe7d37&filter=v*"></a>
+  <a href="https://buycoffee.to/adamredzikowski"><img alt="support buycoffee.to" src="https://img.shields.io/badge/support-buycoffee.to-ff5f5f"></a>
+  <img alt="Android 10+" src="https://img.shields.io/badge/Android-10%2B-34A853">
+</p>
+
+<p align="center">
+  <img src="docs/readme/screenshot-1.webp" alt="Lista rozmów z nieprzeczytanymi wiadomościami" width="260">
+  <img src="docs/readme/screenshot-2.webp" alt="Rozmowa SMS z polem odpowiedzi" width="260">
+  <img src="docs/readme/screenshot-3.webp" alt="OpenSMS – Rozmowy (Android)" width="260">
+</p>
+<!-- header:end -->
 
 **Otwarta aplikacja do SMS i MMS na Androida** – czarno-biały, szybki interfejs w stylu OpenPDF, bez reklam i śledzenia. Wiadomości zostają w telefonie; aplikacja łączy się z internetem wyłącznie po aktualizacje.
 
@@ -81,3 +94,13 @@ Wymagane JDK 17 i Android SDK (compileSdk 36). Wydanie powstaje na GitHub Action
 ## Licencja
 
 MIT – zobacz [LICENSE](LICENSE).
+
+## Plakaty
+
+<!-- posters:start -->
+<p align="center">
+  <img src="docs/posters/android.png" alt="OpenSMS – Android" width="460">
+</p>
+
+<p align="center"><a href="https://redzikowski.com/portfolio/opensms">redzikowski.com/portfolio/opensms</a></p>
+<!-- posters:end -->
