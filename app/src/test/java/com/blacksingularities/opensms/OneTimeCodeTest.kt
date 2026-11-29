@@ -59,6 +59,31 @@ class OneTimeCodeTest {
     }
 
     @Test
+    fun findsDomainBoundCodes() {
+        val t = "PayPal: kod 392843. Wygasa za 10 min. Nie odpisuj.\n@www.paypal.com #392843"
+        val f = OneTimeCode.findIn(t)!!
+        assertEquals("392843", f.code)
+        assertEquals(12, f.range.first)
+        assertEquals("A1B2C3", OneTimeCode.find("Your login\n\n@example.com #A1B2C3 %shop.example.com"))
+        assertEquals("771204", OneTimeCode.find("@bank.pl #771204"))
+    }
+
+    @Test
+    fun findsCodeRightAfterKeyword() {
+        assertEquals("392843", OneTimeCode.find("PayPal: kod 392843. Wygasa za 10 min."))
+        assertEquals("5521", OneTimeCode.find("Uzyj kodu 5521 aby sie zalogowac"))
+        assertEquals("4417", OneTimeCode.find("Your PIN 4417"))
+        assertEquals("482913", OneTimeCode.find("G-482913 to Twój kod weryfikacyjny Google."))
+    }
+
+    @Test
+    fun adjacencyDoesNotCatchOtherNumbers() {
+        assertNull(OneTimeCode.find("Kod pocztowy 00-950 Warszawa"))
+        assertNull(OneTimeCode.find("Zmiana kodu PIN do karty w oddziale, nr 2201"))
+        assertNull(OneTimeCode.find("Spotkanie 2026-12-05, sala 1204"))
+    }
+
+    @Test
     fun versionCompare() {
         assertTrue(isNewer("0.1.1", "0.1.0"))
         assertTrue(isNewer("0.2.0", "0.1.9"))

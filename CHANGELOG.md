@@ -1,5 +1,11 @@
 # Zmiany
 
+## 1.5.3
+
+- **Lepsze wykrywanie kodów**: znaczek kopiowania pojawia się przy SMS-ach z kodem przypiętym do domeny (ostatnia linia „@www.paypal.com #392843”, standard WebOTP) – wyróżniony jest kod w treści, nie w technicznym dopisku.
+- Kod stojący tuż po słowie „kod”, „code”, „PIN” czy „hasło” („PayPal: kod 392843”, „użyj kodu 5521”) jest rozpoznawany bez dwukropka.
+- Kody Google w formacie „G-482913” też są wykrywane.
+
 ## 1.5.2
 
 - **Numery i linki znowu widoczne**: w skinie „Bez dymków” numer telefonu, link czy e-mail w odebranej wiadomości był malowany czernią na czarnym tle i znikał z treści. Linki mają teraz zawsze kolor tekstu dymka (z podkreśleniem), więc są czytelne w każdym skinie.

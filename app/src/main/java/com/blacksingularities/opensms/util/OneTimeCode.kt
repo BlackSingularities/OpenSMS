@@ -8,6 +8,10 @@ package com.blacksingularities.opensms.util
  * „transakcja”) wraz z wyraźnym przypisaniem („kod: 123456”, „kod to 123456”). Dzięki temu
  * marketing bankowy, w którym słowa „blik” czy „transakcja” występują na co dzień, nie zapala
  * znaczka kopiowania.
+ *
+ * Do tego dwa pewne sygnały: format SMS-ów z kodem przypiętym do domeny („@bank.pl #123456”
+ * w ostatniej linii – standard WebOTP) oraz kod stojący tuż po słowie „kod”/„code”/„PIN”
+ * („PayPal: kod 392843”), także z prefiksem Google („G-482913”).
  */
 object OneTimeCode {
     /** Sklejony SMS wieloczęściowy i tekst MMS-a bywa dłuższy niż jedna wiadomość. */
@@ -34,7 +38,8 @@ object OneTimeCode {
         "potwierdz", "potwierdź", "token", "login", "logowan", "jednorazow", "blik", "transakcj",
     )
 
-    private val codeRegex = Regex("""(?<![\d.,:/-])(\d{4,8}|\d{3}[- ]\d{3})(?![\d.,:/-]*\d)""")
+    /** Myślnik przed kodem dopuszczamy tylko po literze („G-482913”), nie po cyfrze (daty, numery). */
+    private val codeRegex = Regex("""(?<![\d.,:/])(?<!\d-)(\d{4,8}|\d{3}[- ]\d{3})(?![\d.,:/-]*\d)""")
     private val alnumRegex = Regex("""(?<![A-Za-z0-9])([A-Z0-9]{6,8})(?![A-Za-z0-9])""")
 
     /** Numer telefonu – kod nigdy nie leży w jego środku. */
@@ -43,6 +48,17 @@ object OneTimeCode {
 
     /** Przypisanie kodu: „kod: 1234”, „kod to 1234”, „code is 1234”, „kod – 1234”. */
     private val assignRegex = Regex("""(?::|=|\bto\b|\bis\b|\bwynosi\b|[-–—])[\s]*$""", RegexOption.IGNORE_CASE)
+
+    /** Kod tuż po słowie-zapowiedzi, bez innych słów pomiędzy: „kod 392843”, „PIN 1234”, „code #5521”. */
+    private val adjacentRegex = Regex(
+        """(?<![\p{L}\d])(?:kod|code|pin|has[lł]o|password|token|otp)(?:em|u)?\s*[#№]?\s*$""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /** Ostatnia linia SMS-a z kodem przypiętym do domeny: „@www.paypal.com #392843” (opcjonalnie „%origin”). */
+    private val domainBoundRegex = Regex(
+        """(?:^|\s)@([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9-]+)+)\s+#([A-Za-z0-9]{4,10})(?:\s+%\S+)?\s*$""",
+    )
 
     private val currencyRegex = Regex(
         """^\s*(?:zł|zl|pln|eur|usd|gbp|chf|czk|€|\$|%|proc\.|procent)""",
@@ -63,6 +79,7 @@ object OneTimeCode {
 
     fun findIn(text: String?): Found? {
         if (text.isNullOrBlank() || text.length > MAX_LEN) return null
+        domainBound(text)?.let { return it }
         val lower = text.lowercase()
 
         val strong = occurrences(lower, strongKeywords)
@@ -92,6 +109,20 @@ object OneTimeCode {
             ?.let { Found(it.groupValues[1], it.range) }
     }
 
+    /**
+     * Format WebOTP: kod po „#” w ostatniej linii. Jeśli ten sam kod stoi wcześniej w treści,
+     * wskazujemy tamto miejsce – dymek wyróżnia kod w zdaniu, nie w technicznym dopisku.
+     */
+    private fun domainBound(text: String): Found? {
+        val m = domainBoundRegex.find(text) ?: return null
+        val group = m.groups[2] ?: return null
+        val code = group.value
+        if (code.none(Char::isDigit)) return null
+        val earlier = Regex("""(?<![A-Za-z0-9#])${Regex.escape(code)}(?![A-Za-z0-9])""")
+            .find(text.substring(0, m.range.first))
+        return Found(code, earlier?.range ?: group.range)
+    }
+
     private fun accept(
         text: String,
         lower: String,
@@ -104,7 +135,7 @@ object OneTimeCode {
         if (blocked.any { range.first <= it.last && range.last >= it.first }) return false
         if (distance(anchors, range.first) > maxDistance) return false
         val prefix = lower.substring(maxOf(0, range.first - 24), range.first)
-        val assigned = assignRegex.containsMatchIn(prefix)
+        val assigned = assignRegex.containsMatchIn(prefix) || adjacentRegex.containsMatchIn(prefix)
         if (requireAssign && !assigned) return false
         val value = text.substring(range.first, range.last + 1)
         if (!assigned && looksLikeYear(value)) return false
