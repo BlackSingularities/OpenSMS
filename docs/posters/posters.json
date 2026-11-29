@@ -11,13 +11,63 @@
       "title": "Wiadomości, które *zostają w telefonie*",
       "lead": "SMS, MMS i rozmowy grupowe z filtrem spamu, wiadomościami zaplanowanymi i obsługą dwóch kart SIM.",
       "shots": [
-        { "src": "../screenshots/android/01-rozmowy.png", "caption": "Rozmowy" },
-        { "src": "../screenshots/android/02-rozmowa.png", "caption": "Czat" },
-        { "src": "../screenshots/android/03-filtr-spamu.png", "caption": "Filtr spamu" },
-        { "src": "../screenshots/android/04-ustawienia.png", "caption": "Wygląd" }
+        {
+          "src": "../screenshots/android/01-rozmowy.png",
+          "caption": "Rozmowy"
+        },
+        {
+          "src": "../screenshots/android/02-rozmowa.png",
+          "caption": "Czat"
+        },
+        {
+          "src": "../screenshots/android/03-filtr-spamu.png",
+          "caption": "Filtr spamu"
+        },
+        {
+          "src": "../screenshots/android/04-ustawienia.png",
+          "caption": "Wygląd"
+        }
       ],
-      "features": ["SMS, MMS i grupy", "reakcje emoji", "blokowanie numerów i słów", "wiadomości zaplanowane", "dwie karty SIM", "kopia i przywracanie"],
-      "meta": "Android 10 lub nowszy"
+      "features": [
+        "SMS, MMS i grupy",
+        "reakcje emoji",
+        "blokowanie numerów i słów",
+        "wiadomości zaplanowane",
+        "dwie karty SIM",
+        "kopia i przywracanie"
+      ],
+      "meta": "Android 10 lub nowszy",
+      "en": {
+        "file": "android-en.png",
+        "title": "Messages that *stay on your phone*",
+        "lead": "SMS, MMS and group chats with a spam filter, scheduled messages and dual SIM support.",
+        "features": [
+          "SMS, MMS and groups",
+          "emoji reactions",
+          "blocking numbers and words",
+          "scheduled messages",
+          "dual SIM",
+          "backup and restore"
+        ],
+        "meta": "Android 10 or newer",
+        "shots": [
+          {
+            "caption": "Conversations"
+          },
+          {
+            "caption": "Chat"
+          },
+          {
+            "caption": "Spam filter"
+          },
+          {
+            "caption": "Appearance"
+          }
+        ]
+      }
     }
-  ]
+  ],
+  "en": {
+    "label": "SMS · MMS · group chats"
+  }
 }
