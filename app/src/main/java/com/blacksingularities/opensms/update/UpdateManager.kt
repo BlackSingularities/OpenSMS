@@ -25,8 +25,9 @@ import java.net.URL
 
 /**
  * Aktualizacje z GitHub Releases: sprawdzenie najnowszego wydania, pobranie APK i instalacja
- * przez PackageInstaller. Od Androida 12, gdy aplikacja sama zainstalowała poprzednią wersję,
- * system może zaktualizować ją bez dodatkowego potwierdzenia.
+ * przez PackageInstaller. Instalacja zawsze czeka na potwierdzenie w systemowym oknie – cicha
+ * instalacja APK pobranego z sieci przez aplikację z dostępem do SMS-ów to wzorzec, który
+ * Play Protect łączy ze złośliwym oprogramowaniem.
  */
 object UpdateManager {
     const val ACTION_STATUS = "com.blacksingularities.opensms.UPDATE_STATUS"
@@ -139,7 +140,7 @@ object UpdateManager {
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(context.packageName)
-            if (Build.VERSION.SDK_INT >= 31) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+            if (Build.VERSION.SDK_INT >= 31) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
         }
         // Znacznik dla nowej wersji: po instalacji uruchom aplikację ponownie.
         context.getSharedPreferences("opensms_update", Context.MODE_PRIVATE).edit()

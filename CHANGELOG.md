@@ -1,5 +1,9 @@
 # Zmiany
 
+## 1.5.4
+
+- Aktualizacja z poziomu aplikacji zawsze pyta o potwierdzenie w systemowym oknie instalacji, zamiast instalować się po cichu. Cicha instalacja w aplikacji z dostępem do SMS-ów mogła sprawiać, że Google Play Protect oznaczał OpenSMS jako niebezpieczny.
+
 ## 1.5.3
 
 - **Lepsze wykrywanie kodów**: znaczek kopiowania pojawia się przy SMS-ach z kodem przypiętym do domeny (ostatnia linia „@www.paypal.com #392843”, standard WebOTP) – wyróżniony jest kod w treści, nie w technicznym dopisku.
