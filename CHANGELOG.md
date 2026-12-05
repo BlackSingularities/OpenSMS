@@ -1,5 +1,9 @@
 # Zmiany
 
+## 1.5.5
+
+- Obok „Postaw kawę” jest teraz także link PayPal do wsparcia rozwoju.
+
 ## 1.5.4
 
 - Aktualizacja z poziomu aplikacji zawsze pyta o potwierdzenie w systemowym oknie instalacji, zamiast instalować się po cichu. Cicha instalacja w aplikacji z dostępem do SMS-ów mogła sprawiać, że Google Play Protect oznaczał OpenSMS jako niebezpieczny.
