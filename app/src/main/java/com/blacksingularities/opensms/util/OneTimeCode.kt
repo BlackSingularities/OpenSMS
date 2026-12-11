@@ -42,16 +42,16 @@ object OneTimeCode {
     private val codeRegex = Regex("""(?<![\d.,:/])(?<!\d-)(\d{4,8}|\d{3}[- ]\d{3})(?![\d.,:/-]*\d)""")
     private val alnumRegex = Regex("""(?<![A-Za-z0-9])([A-Z0-9]{6,8})(?![A-Za-z0-9])""")
 
-    /** Numer telefonu – kod nigdy nie leży w jego środku. */
-    private val phoneRegex = Regex("""\+?\d[\d\s\-()]{5,}\d""")
+    /** Numer telefonu – kod nigdy nie leży w jego środku (kody w osobnych liniach to nie numer). */
+    private val phoneRegex = Regex("""\+?\d[\d \t \-()]{5,}\d""")
     private val urlRegex = Regex("""(?:https?://|www\.)\S+""", RegexOption.IGNORE_CASE)
 
     /** Przypisanie kodu: „kod: 1234”, „kod to 1234”, „code is 1234”, „kod – 1234”. */
-    private val assignRegex = Regex("""(?::|=|\bto\b|\bis\b|\bwynosi\b|[-–—])[\s]*$""", RegexOption.IGNORE_CASE)
+    private val assignRegex = Regex("""(?::|=|\bto\b|\bis\b|\bwynosi\b|[-–—])\s*(?:\d{1,2}[.)]\s*)?$""", RegexOption.IGNORE_CASE)
 
     /** Kod tuż po słowie-zapowiedzi, bez innych słów pomiędzy: „kod 392843”, „PIN 1234”, „code #5521”. */
     private val adjacentRegex = Regex(
-        """(?<![\p{L}\d])(?:kod|code|pin|has[lł]o|password|token|otp)(?:em|u)?\s*[#№]?\s*$""",
+        """(?<![\p{L}\d])(?:kod|code|pin|puk|has[lł]o|password|token|otp)(?:em|u)?\s*[#№]?\s*$""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -77,6 +77,67 @@ object OneTimeCode {
 
     fun find(text: String?): String? = findIn(text)?.code
 
+    /** Zapowiedź kolejnego kodu: „kod”, „PIN”, „PUK”… w pobliżu przed cyframi. */
+    private val nounRegex = Regex("""(?<!\p{L})(?:kod\p{L}*|codes?|pin|puk|otp|has[lł]\p{L}+|password|token|blik)(?!\p{L})""", RegexOption.IGNORE_CASE)
+    private const val NOUN_DISTANCE = 30
+
+    /** Odstęp między kodami na liście: „1234, 5678”, „1234 i 5678”, „1. 1234⏎2. 5678”. */
+    private val listGap = Regex("""[\s,;|&+/•*–—-]*(?:(?:i|a|oraz|lub|albo|and|or)\s+)?(?:\d{1,2}[.):]\s*|[•*–—-]\s*|#\s*)?""", RegexOption.IGNORE_CASE)
+
+    /** „Kody: brama: 1234, klatka: 5678” – przy liczbie mnogiej wystarczy podpis z dwukropkiem. */
+    private val pluralRegex = Regex("""(?<!\p{L})(?:kody|kodów|kodow|codes|hasła|hasla|piny|pins)(?!\p{L})""", RegexOption.IGNORE_CASE)
+    private val notCodeLabel = Regex("""tel|nr|numer|kwot|godz|dni|dat|wa[zż]n|zam""", RegexOption.IGNORE_CASE)
+
+    /**
+     * Wszystkie kody w wiadomości, w kolejności występowania. Pierwszy musi spełnić warunki [findIn];
+     * kolejne – mieć własną zapowiedź („PUK: 12345678”) albo stać z nim na jednej liście.
+     */
+    fun findAll(text: String?): List<Found> {
+        val main = findIn(text) ?: return emptyList()
+        text ?: return emptyList()
+        if (domainBound(text) != null) return listOf(main)
+        val lower = text.lowercase()
+        val blocked = blockedRanges(text)
+        val others = (codeRegex.findAll(text) + alnumRegex.findAll(text).filter { m -> m.value.any(Char::isDigit) && m.value.any(Char::isLetter) })
+            .filter { m -> m.range.first > main.range.last || m.range.last < main.range.first }
+            .filter { m -> blocked.none { m.range.first <= it.last && m.range.last >= it.first } }
+            .filterNot { looksLikeDate(it.value) || looksLikeYear(it.value) || looksLikeAmount(text, lower, it.range) }
+            .map { Found(it.value.replace(" ", "").replace("-", ""), it.range) }
+            .sortedBy { it.range.first }
+            .toList()
+        val plural = pluralRegex.containsMatchIn(text)
+        fun gap(a: Found, b: Found) = text.substring(a.range.last + 1, b.range.first)
+        fun listed(a: Found, b: Found) = gap(a, b).let { it.isNotBlank() || '\n' in it } && listGap.matches(gap(a, b))
+        fun introduced(c: Found): Boolean {
+            val from = maxOf(0, c.range.first - NOUN_DISTANCE, (others + main).filter { it.range.last < c.range.first }.maxOfOrNull { it.range.last + 1 } ?: 0)
+            val before = text.substring(from, c.range.first)
+            return nounRegex.containsMatchIn(before) && (assignRegex.containsMatchIn(before) || adjacentRegex.containsMatchIn(before))
+        }
+        fun labelled(a: Found, b: Found) = plural && gap(a, b).let { g -> g.length <= NOUN_DISTANCE && g.trimEnd().endsWith(':') && !notCodeLabel.containsMatchIn(g) }
+
+        val out = arrayListOf(main)
+        var last = main
+        for (c in others.filter { it.range.first > main.range.last }) {
+            if (listed(last, c) || introduced(c) || labelled(last, c)) {
+                out += c
+                last = c
+            }
+        }
+        var first = main
+        for (c in others.filter { it.range.last < main.range.first }.asReversed()) {
+            if (listed(c, first) || introduced(c)) {
+                out += c
+                first = c
+            }
+        }
+        return out.sortedBy { it.range.first }.distinctBy { it.code }
+    }
+
+    private fun blockedRanges(text: String): List<IntRange> = buildList {
+        phoneRegex.findAll(text).forEach { if (it.value.count(Char::isDigit) >= 9) add(it.range) }
+        urlRegex.findAll(text).forEach { add(it.range) }
+    }
+
     fun findIn(text: String?): Found? {
         if (text.isNullOrBlank() || text.length > MAX_LEN) return null
         domainBound(text)?.let { return it }
@@ -89,10 +150,7 @@ object OneTimeCode {
         val maxDistance = if (strong.isNotEmpty()) STRONG_DISTANCE else WEAK_DISTANCE
         val requireAssign = strong.isEmpty()
 
-        val blocked = buildList {
-            phoneRegex.findAll(text).forEach { if (it.value.count(Char::isDigit) >= 9) add(it.range) }
-            urlRegex.findAll(text).forEach { add(it.range) }
-        }
+        val blocked = blockedRanges(text)
 
         val numeric = codeRegex.findAll(text)
             .filter { accept(text, lower, it.range, blocked, anchors, maxDistance, requireAssign) }

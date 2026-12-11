@@ -156,13 +156,17 @@ object Notifier {
         // Nadawcy alfanumeryczni nie przyjmują wiadomości – odpowiedź z powiadomienia byłaby ślepym zaułkiem.
         val canReply = addresses.any { canReplyTo(it) }
         // Kod kopiujemy tylko z wiadomości przychodzącej – tak samo jak znaczek w dymku rozmowy.
-        val code = if (s.copyCodeAction && last.incoming) OneTimeCode.find(last.body) else null
+        val codes = if (s.copyCodeAction && last.incoming) OneTimeCode.findAll(last.body).map { it.code } else emptyList()
         val copyable = if (s.notificationPreview) unread.filter { it.body.isNotBlank() }.map { it.body.trim().take(MAX_COPY) } else emptyList()
-        if (code != null) n.addAction(copyCodeAction(context, threadId, code))
-        if (canReply) n.addAction(replyAction(context, threadId))
-        if (copyable.isNotEmpty()) n.addAction(copyTextAction(context, threadId, title, addresses, copyable))
+        codes.take(2).forEachIndexed { i, code -> n.addAction(copyCodeAction(context, threadId, code, i, keep = codes.size > 1)) }
+        val copyText = copyable.isNotEmpty()
+        // Dwa przyciski kodów zostawiają jedno miejsce: przy trzech i więcej kodach bierze je „Kopiuj…” z całą listą.
+        val reply = canReply && (codes.size < 3 || !copyText)
+        if (reply) n.addAction(replyAction(context, threadId))
+        val used = minOf(codes.size, 2) + if (reply) 1 else 0
+        if (copyText && used < 3) n.addAction(copyTextAction(context, threadId, title, addresses, copyable))
         // Przy komplecie przycisków „Przeczytane” ustępuje miejsca: kopiowanie kodu i odpowiedź też oznaczają rozmowę.
-        if (code == null || !canReply || copyable.isEmpty()) {
+        if (used + (if (copyText) 1 else 0) < 3) {
             n.addAction(
                 NotificationCompat.Action.Builder(R.drawable.ic_action_read, tr(R.string.przeczytane), action(context, NotificationActionReceiver.ACTION_READ, threadId))
                     .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ)
@@ -173,11 +177,14 @@ object Notifier {
         runCatching { NotificationManagerCompat.from(context).notify(threadId.toInt(), n.build()) }
     }
 
-    private fun copyCodeAction(context: Context, threadId: Long, code: String): NotificationCompat.Action {
+    private fun copyCodeAction(context: Context, threadId: Long, code: String, index: Int, keep: Boolean): NotificationCompat.Action {
         val copy = Intent(context, NotificationActionReceiver::class.java)
             .setAction(NotificationActionReceiver.ACTION_COPY)
             .putExtra(EXTRA_THREAD, threadId)
+            // Adres odróżnia przyciski kolejnych kodów – same dodatki nie rozróżniają PendingIntentów.
+            .setData(Uri.parse("opensms:code/$threadId/$index"))
             .putExtra(NotificationActionReceiver.EXTRA_CODE, code)
+            .putExtra(NotificationActionReceiver.EXTRA_KEEP, keep)
         val pending = PendingIntent.getBroadcast(context, threadId.toInt() + 7, copy, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Action.Builder(R.drawable.ic_action_copy, tr(R.string.kopiuj_1, code), pending)
             .setShowsUserInterface(false)
@@ -341,7 +348,8 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 val code = intent.getStringExtra(EXTRA_CODE) ?: return
                 context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(tr(R.string.kod), code))
                 if (Build.VERSION.SDK_INT < 33) Toast.makeText(context, tr(R.string.skopiowano_kod_1, code), Toast.LENGTH_SHORT).show()
-                async {
+                // Przy kilku kodach powiadomienie zostaje, żeby dało się skopiować następny.
+                if (!intent.getBooleanExtra(EXTRA_KEEP, false)) async {
                     MessageStore(context).markRead(threadId)
                     Notifier.cancel(context, threadId)
                 }
@@ -375,5 +383,6 @@ class NotificationActionReceiver : BroadcastReceiver() {
         const val ACTION_DISMISS = "com.blacksingularities.opensms.DISMISS"
         const val KEY_REPLY = "reply"
         const val EXTRA_CODE = "code"
+        const val EXTRA_KEEP = "keep"
     }
 }

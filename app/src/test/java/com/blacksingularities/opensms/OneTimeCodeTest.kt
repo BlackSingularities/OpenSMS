@@ -83,6 +83,28 @@ class OneTimeCodeTest {
         assertNull(OneTimeCode.find("Spotkanie 2026-12-05, sala 1204"))
     }
 
+    private fun all(text: String) = OneTimeCode.findAll(text).map { it.code }
+
+    @Test
+    fun findsSeveralCodes() {
+        assertEquals(listOf("482913", "551204"), all("Kod 1: 482913, kod 2: 551204"))
+        assertEquals(listOf("1234", "5678", "9012"), all("Twoje kody: 1234, 5678 i 9012"))
+        assertEquals(listOf("482913", "551204"), all("Kody:\n1. 482913\n2. 551204"))
+        assertEquals(listOf("1234", "12345678"), all("Kod PIN: 1234, PUK: 12345678"))
+        assertEquals(listOf("1234", "5678"), all("Kod do bramy: 1234, kod: 5678"))
+        assertEquals(listOf("1234", "5678"), all("Kody do wejscia: brama: 1234, klatka: 5678"))
+        assertEquals(listOf("ABC123", "DEF456"), all("Kody: ABC123, DEF456"))
+    }
+
+    @Test
+    fun severalCodesIgnoreOtherNumbers() {
+        assertEquals(listOf("482913"), all("Twoj kod to 482913. Kwota 2500 zl, zamowienie 77123, tel. 801 123 456"))
+        assertEquals(listOf("889201"), all("Kod autoryzacji transakcji na 2500 zł: 889201"))
+        assertEquals(listOf("8899"), all("Zamowienie 12345, kod: 8899"))
+        assertEquals(listOf("392843"), all("PayPal: kod 392843.\n@www.paypal.com #392843"))
+        assertEquals(emptyList<String>(), all("Spotkanie 2026-12-05, sala 1204"))
+    }
+
     @Test
     fun versionCompare() {
         assertTrue(isNewer("0.1.1", "0.1.0"))

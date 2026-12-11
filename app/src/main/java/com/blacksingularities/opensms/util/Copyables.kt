@@ -28,8 +28,7 @@ object Copyables {
             taken += range
             found += range.first to Item(kind, value)
         }
-        val code = if (withCode) OneTimeCode.findIn(text) else null
-        if (code != null) add(Kind.CODE, code.range, code.code)
+        if (withCode) OneTimeCode.findAll(text).forEach { add(Kind.CODE, it.range, it.code) }
         email.findAll(text).forEach { add(Kind.EMAIL, it.range, it.value) }
         link.findAll(text).forEach { add(Kind.LINK, it.range, it.value.trimEnd('.', ',', ';', ':', '!', '?', ')', '"', '\'', '”')) }
         iban.findAll(text).forEach { add(Kind.NUMBER, it.range, it.value.filter(Char::isLetterOrDigit)) }
@@ -57,7 +56,7 @@ object NotificationText {
 
     fun compact(body: String): String {
         val text = body.trim().replace(blankLines, "\n").replace(webOtpLine, "")
-        val found = OneTimeCode.findIn(text) ?: return text
-        return if (found.range.last < VISIBLE) text else found.code + " · " + text
+        val found = OneTimeCode.findAll(text)
+        return if (found.isEmpty() || found.last().range.last < VISIBLE) text else found.joinToString(", ") { it.code } + " · " + text
     }
 }

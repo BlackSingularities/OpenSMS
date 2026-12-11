@@ -1,5 +1,10 @@
 # Zmiany
 
+## 1.6.1
+
+- **Kilka kodów w jednej wiadomości**: każdy kod jest wyróżniony w treści i ma pod nią własny przycisk z ikoną kopiowania. Rozpoznawane są m.in. „Kod 1: … kod 2: …”, „PIN … PUK …” i listy kodów.
+- Powiadomienie pokazuje przyciski kopiowania dla dwóch pierwszych kodów i nie znika po skopiowaniu jednego z nich. Pozostałe kody są w oknie „Kopiuj…”.
+
 ## 1.6.0
 
 - **Kopiowanie prosto z powiadomienia**: nowy przycisk „Kopiuj…” otwiera okno z pełną treścią wiadomości (także tą, której powiadomienie nie mieści). Można zaznaczyć palcem dowolny fragment albo jednym dotknięciem skopiować kod, numer, link, e-mail, numer nadawcy lub całość.
