@@ -98,6 +98,15 @@
                 android:resource="@xml/shortcuts" />
         </activity>
 
+        <!-- Okno kopiowania otwierane z powiadomienia. -->
+        <activity
+            android:name=".ui.CopyActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.OpenSMS.Overlay" />
+
         <!-- Odbiór SMS (tylko domyślna aplikacja dostaje SMS_DELIVER). -->
         <receiver
             android:name=".sms.SmsDeliverReceiver"

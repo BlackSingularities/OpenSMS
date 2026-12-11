@@ -336,6 +336,7 @@
     <string name="kontakt">Contact</string>
     <string name="postaw_kawe">Buy me a coffee</string>
     <string name="wesprzyj_rozwoj_na_buycoffee_to">Support development on buycoffee.to</string>
+    <string name="wesprzyj_rozwoj_przez_paypal">Support development via PayPal</string>
     <string name="uprawnienia">Permissions</string>
     <string name="kontakty_karty_sim_powiadomienia">Contacts, SIM cards, notifications</string>
     <string name="ustawienia_aplikacji_w_systemie">App settings in the system</string>
@@ -565,4 +566,12 @@
     <string name="obwodka_opis">Thin border around bubbles</string>
     <string name="edytuj_recznie">Edit manually</string>
     <string name="edytuj_recznie_opis">Start a custom style from the current one</string>
+    <string name="kopiuj_wiecej">Copy…</string>
+    <string name="kopiuj_fragment">Copy part…</string>
+    <string name="kopiuj_fragment_wiersz">Select text, codes, numbers, links</string>
+    <string name="kopiuj_fragment_opis">Press and hold the text to select a part</string>
+    <string name="kopiuj_calosc">Copy all</string>
+    <string name="numer_nadawcy">Sender’s number</string>
+    <string name="odnosnik">Link</string>
+    <string name="adres_email">Email</string>
 </resources>

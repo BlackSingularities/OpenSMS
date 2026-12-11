@@ -1,5 +1,20 @@
 # Zmiany
 
+## 1.6.0
+
+- **Kopiowanie prosto z powiadomienia**: nowy przycisk „Kopiuj…” otwiera okno z pełną treścią wiadomości (także tą, której powiadomienie nie mieści). Można zaznaczyć palcem dowolny fragment albo jednym dotknięciem skopiować kod, numer, link, e-mail, numer nadawcy lub całość.
+- **Kopiowanie fragmentu w rozmowie**: przytrzymaj wiadomość i wybierz „Kopiuj fragment…”.
+- **Mniej ucięte powiadomienia**: kod z dalszej części SMS-a widać od razu na początku, znikają puste linie i techniczne dopiski, a przycisk kopiowania kodu jest pierwszy. Komunikaty o błędach wysyłania i pobierania MMS rozwijają się w całości.
+- Większy znaczek kopiowania kodu na dymku – łatwiej w niego trafić.
+
+## 1.5.5
+
+- Obok „Postaw kawę” jest teraz także link PayPal do wsparcia rozwoju.
+
+## 1.5.4
+
+- Aktualizacja z poziomu aplikacji zawsze pyta o potwierdzenie w systemowym oknie instalacji, zamiast instalować się po cichu. Cicha instalacja w aplikacji z dostępem do SMS-ów mogła sprawiać, że Google Play Protect oznaczał OpenSMS jako niebezpieczny.
+
 ## 1.5.3
 
 - **Lepsze wykrywanie kodów**: znaczek kopiowania pojawia się przy SMS-ach z kodem przypiętym do domeny (ostatnia linia „@www.paypal.com #392843”, standard WebOTP) – wyróżniony jest kod w treści, nie w technicznym dopisku.

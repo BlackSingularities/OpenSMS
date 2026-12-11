@@ -72,6 +72,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardReturn
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.LocalCafe
+import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PersonOff
 import androidx.compose.material.icons.rounded.Restore
@@ -470,6 +471,9 @@ private fun ColumnScope.MainSettings(vm: AppViewModel, onRequestPermissions: () 
         }
         ActionRow(Icons.Rounded.LocalCafe, tr(R.string.postaw_kawe), tr(R.string.wesprzyj_rozwoj_na_buycoffee_to)) {
             runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://buycoffee.to/adamredzikowski"))) }
+        }
+        ActionRow(Icons.Rounded.Payments, "PayPal", tr(R.string.wesprzyj_rozwoj_przez_paypal)) {
+            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://paypal.me/AdamRedzikowski"))) }
         }
     }
 
