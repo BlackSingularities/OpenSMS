@@ -34,6 +34,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -619,21 +621,20 @@ private fun MessageBubble(
     val body = remember(m.body, style.emoticons) { if (style.emoticons) Emoticons.apply(m.body) else m.body }
     val onlyEmoji = style.bigEmoji && body.isNotBlank() && m.media.isEmpty() && body.length <= 12 && body.none { it.isLetterOrDigit() }
     // Kod liczymy z treści pokazywanej w dymku, żeby zakres zgadzał się po zamianie emotikon na emoji.
-    val found = remember(body, m.incoming) { if (m.incoming) OneTimeCode.findIn(body) else null }
-    val code = found?.code
-    var copied by remember(code) { mutableStateOf(false) }
+    val codes = remember(body, m.incoming) { if (m.incoming) OneTimeCode.findAll(body) else emptyList() }
+    // Jeden kod ma znaczek w rogu dymka; kilka kodów – osobny przycisk dla każdego pod treścią.
+    val single = codes.singleOrNull()
+    var copied by remember(codes) { mutableStateOf<String?>(null) }
     LaunchedEffect(copied) {
-        if (copied) {
+        if (copied != null) {
             delay(1800)
-            copied = false
+            copied = null
         }
     }
-    val copyCode: () -> Unit = {
-        if (code != null) {
-            MediaActions.copy(context, code, tr(R.string.kod))
-            if (vm.settings.haptics) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-            copied = true
-        }
+    val copyCode: (String) -> Unit = { code ->
+        MediaActions.copy(context, code, tr(R.string.kod))
+        if (vm.settings.haptics) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        copied = code
     }
 
     Row(
@@ -685,7 +686,7 @@ private fun MessageBubble(
             // Dymek jest przycinany do kształtu, więc znaczek kopiowania kodu rysujemy w nakładce
             // nad nim — dzięki temu może wystawać poza krawędź dymka.
             var bubbleOrigin by remember { mutableStateOf(Offset.Zero) }
-            var codeAnchor by remember(code) { mutableStateOf<Offset?>(null) }
+            var codeAnchor by remember(single) { mutableStateOf<Offset?>(null) }
             Box(Modifier.onGloballyPositioned { bubbleOrigin = it.positionInRoot() }) {
             Column(
                 Modifier
@@ -727,32 +728,66 @@ private fun MessageBubble(
                 }
                 if (body.isNotEmpty()) {
                     CodeAwareText(
-                        annotated = linkify(body, highlight, colors, found?.range, copied, copyCode),
-                        codeRange = found?.range,
+                        annotated = linkify(body, highlight, colors, codes, copied, copyCode),
+                        codeRange = single?.range,
                         style = style,
                         color = colors.content,
                         fontSize = if (onlyEmoji) style.sp(40f) else style.sp(16f),
                         lineHeight = if (onlyEmoji) style.sp(46f) else style.sp(21f),
                         onAnchor = { codeAnchor = it },
                     )
+                    if (codes.size > 1) CodeChips(codes.map { it.code }, copied, style, colors, onCopy = { if (selecting) onToggle() else copyCode(it) })
                 }
                 }
             }
             val anchor = codeAnchor
-            if (code != null && anchor != null) {
+            if (single != null && anchor != null) {
                 CopyCodeBadge(
                     modifier = Modifier.align(Alignment.TopEnd),
-                    copied = copied,
+                    copied = copied != null,
                     style = style,
                     dark = colors.lightBackground,
                     bubble = colors.background,
-                    onCopy = copyCode,
+                    onCopy = { copyCode(single.code) },
                 )
             }
             }
             if (reactions.isNotEmpty()) ReactionChips(reactions, style)
             if (statusVisible) {
                 StatusLine(vm, m, expanded || showStatus, style)
+            }
+        }
+    }
+}
+
+/** Kilka kodów w jednej wiadomości: pod treścią przycisk „ikona + kod” dla każdego z nich. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CodeChips(codes: List<String>, copied: String?, style: MessageStyle, colors: BubbleColors, onCopy: (String) -> Unit) {
+    FlowRow(
+        Modifier.padding(start = style.dp(14f), end = style.dp(14f), bottom = style.dp(11f)),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        codes.forEach { code ->
+            val done = code == copied
+            Row(
+                Modifier
+                    .heightIn(min = 40.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(if (done) Palette.Ok.copy(alpha = 0.28f) else colors.content.copy(alpha = 0.10f))
+                    .clickable(onClickLabel = tr(R.string.kopiuj_kod)) { onCopy(code) }
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    if (done) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                    if (done) tr(R.string.skopiowano) else tr(R.string.kopiuj_kod),
+                    tint = colors.content,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(code, color = colors.content, fontSize = style.sp(15f), fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -918,10 +953,10 @@ private fun PreviewCodeBubble(style: MessageStyle, max: Dp) {
                     .bubbleSurface(style, c, sh, out = false),
             ) {
                 ProvideTextStyle(if (c.mono) LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace) else LocalTextStyle.current) {
-                val previewRange = remember(text) { OneTimeCode.findIn(text)?.range }
+                val preview = remember(text) { OneTimeCode.findIn(text) }
                 CodeAwareText(
-                    annotated = linkify(text, null, c, previewRange, copied) { copied = true },
-                    codeRange = previewRange,
+                    annotated = linkify(text, null, c, listOfNotNull(preview), preview?.code.takeIf { copied }) { copied = true },
+                    codeRange = preview?.range,
                     style = style,
                     color = c.content,
                     fontSize = style.sp(16f),
@@ -1109,15 +1144,15 @@ private fun linkify(
     text: String,
     highlight: String?,
     colors: BubbleColors,
-    codeRange: IntRange? = null,
-    copied: Boolean = false,
-    onCode: () -> Unit = {},
+    codes: List<OneTimeCode.Found> = emptyList(),
+    copied: String? = null,
+    onCode: (String) -> Unit = {},
 ): AnnotatedString {
     val dark = colors.lightBackground
     data class Span(val start: Int, val end: Int, val url: String)
     val spans = ArrayList<Span>()
     // Kod w treści: monospace na delikatnym tle, dotknięcie kopiuje. Linki nie mogą na niego nachodzić.
-    if (codeRange != null) spans += Span(codeRange.first, codeRange.last + 1, "")
+    codes.forEach { spans += Span(it.range.first, it.range.last + 1, "") }
     fun collect(regex: java.util.regex.Pattern, toUrl: (String) -> String) {
         val m = regex.matcher(text)
         while (m.find()) {
@@ -1133,12 +1168,12 @@ private fun linkify(
     // Link w kolorze tekstu dymka (wyróżniony podkreśleniem) – zawsze czytelny, w każdym skinie.
     val linkColor = colors.content
     val styles = TextLinkStyles(SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline))
-    val codeStyle = SpanStyle(
+    fun codeStyle(code: String) = SpanStyle(
         fontFamily = FontFamily.Monospace,
         fontWeight = FontWeight.Bold,
         letterSpacing = 0.5.sp,
         background = when {
-            copied -> Palette.Ok.copy(alpha = 0.28f)
+            code == copied -> Palette.Ok.copy(alpha = 0.28f)
             dark -> Color(0x14000000)
             else -> Color.White.copy(alpha = 0.10f)
         },
@@ -1151,9 +1186,9 @@ private fun linkify(
             pos = sp.end
         }
         append(text.substring(pos))
-        if (codeRange != null) {
-            addStyle(codeStyle, codeRange.first, codeRange.last + 1)
-            addLink(LinkAnnotation.Clickable("code", linkInteractionListener = { onCode() }), codeRange.first, codeRange.last + 1)
+        for ((code, range) in codes) {
+            addStyle(codeStyle(code), range.first, range.last + 1)
+            addLink(LinkAnnotation.Clickable("code", linkInteractionListener = { onCode(code) }), range.first, range.last + 1)
         }
         if (!highlight.isNullOrBlank()) {
             var i = text.indexOf(highlight, 0, ignoreCase = true)
@@ -1179,7 +1214,7 @@ private fun MessageActions(
 ) {
     val context = LocalContext.current
     // Tak samo jak znaczek w dymku: kod tylko w wiadomościach przychodzących.
-    val code = remember(m.body, m.incoming) { if (m.incoming) OneTimeCode.find(m.body) else null }
+    val codes = remember(m.body, m.incoming) { if (m.incoming) OneTimeCode.findAll(m.body).map { it.code } else emptyList() }
     ActionSheet(title = m.body.take(120).ifEmpty { if (m.media.isNotEmpty()) tr(R.string.zalacznik_mms) else null }, onDismiss = onDismiss) {
         if (canReact && m.body.isNotBlank() && m.box != MsgBox.FAILED) {
             Row(
@@ -1208,7 +1243,7 @@ private fun MessageActions(
         if (m.body.isNotEmpty()) {
             ActionRow(Icons.Rounded.SelectAll, tr(R.string.kopiuj_fragment), tr(R.string.kopiuj_fragment_wiersz)) { onDismiss(); onCopyPart() }
         }
-        if (code != null) {
+        codes.forEach { code ->
             ActionRow(Icons.Rounded.Key, tr(R.string.kopiuj_kod_1, code)) { onDismiss(); MediaActions.copy(context, code, tr(R.string.kod)); vm.toast = tr(R.string.skopiowano_kod) }
         }
         if (m.box == MsgBox.FAILED || vm.isFailedOrStuck(m)) {
