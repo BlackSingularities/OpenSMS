@@ -75,6 +75,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.automirrored.rounded.Shortcut
 import androidx.compose.material.icons.rounded.Unarchive
@@ -160,6 +161,7 @@ fun ThreadScreen(vm: AppViewModel, s: Screen.Thread) {
     var details by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<Message?>(null) }
     var info by remember { mutableStateOf<Message?>(null) }
+    var copying by remember { mutableStateOf<Message?>(null) }
     var confirmDeleteThread by remember { mutableStateOf(false) }
     var confirmDeleteMsg by remember { mutableStateOf<Message?>(null) }
     var confirmBlock by remember { mutableStateOf(false) }
@@ -441,10 +443,21 @@ fun ThreadScreen(vm: AppViewModel, s: Screen.Thread) {
             onSelect = { picked = setOf(m.key) },
             onDismiss = { selected = null },
             onInfo = { info = m },
+            onCopyPart = { copying = m },
             onDelete = { if (vm.settings.confirmDelete) confirmDeleteMsg = m else vm.deleteMessages(listOf(m)) },
         )
     }
     info?.let { m -> MessageInfo(m) { info = null } }
+    copying?.let { m ->
+        CopySheet(
+            title = if (m.incoming) Contacts.displayName(context, m.address) else tr(R.string.ty),
+            texts = listOf(m.body),
+            sender = m.address.takeIf { m.incoming && canReplyTo(it) },
+            incoming = m.incoming,
+            onCopied = { vm.toast = tr(R.string.skopiowano) },
+            onDismiss = { copying = null },
+        )
+    }
     if (confirmDeleteMany.isNotEmpty()) {
         val list = confirmDeleteMany
         ConfirmDialog(
@@ -825,9 +838,9 @@ private fun CopyCodeBadge(
     bubble: Color,
     onCopy: () -> Unit,
 ) {
-    // Mały znaczek w prawym górnym rogu dymka – nie zasłania tekstu; rozmiar stały, niezależny od trybu zaznaczania.
-    val d = style.dp(12f).coerceIn(11.dp, 16.dp)
-    val touch = d + 20.dp
+    // Znaczek w prawym górnym rogu dymka, wystaje poza krawędź – nie zasłania tekstu, a łatwo w niego trafić.
+    val d = style.dp(20f).coerceIn(18.dp, 26.dp)
+    val touch = d + 24.dp
     val shift = (touch - d) / 2 - d * 0.3f
     val ring by animateColorAsState(
         if (copied) Palette.Ok.copy(alpha = 0.7f) else if (dark) Color(0x2A000000) else Color.White.copy(alpha = 0.22f),
@@ -1161,6 +1174,7 @@ private fun MessageActions(
     onSelect: () -> Unit,
     onDismiss: () -> Unit,
     onInfo: () -> Unit,
+    onCopyPart: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -1190,6 +1204,9 @@ private fun MessageActions(
         ActionRow(Icons.Rounded.CheckCircle, tr(R.string.zaznacz)) { onDismiss(); onSelect() }
         if (m.body.isNotEmpty()) {
             ActionRow(Icons.Rounded.ContentCopy, tr(R.string.kopiuj_tekst)) { onDismiss(); MediaActions.copy(context, m.body); vm.toast = tr(R.string.skopiowano) }
+        }
+        if (m.body.isNotEmpty()) {
+            ActionRow(Icons.Rounded.SelectAll, tr(R.string.kopiuj_fragment), tr(R.string.kopiuj_fragment_wiersz)) { onDismiss(); onCopyPart() }
         }
         if (code != null) {
             ActionRow(Icons.Rounded.Key, tr(R.string.kopiuj_kod_1, code)) { onDismiss(); MediaActions.copy(context, code, tr(R.string.kod)); vm.toast = tr(R.string.skopiowano_kod) }

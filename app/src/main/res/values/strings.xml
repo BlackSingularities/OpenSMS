@@ -566,4 +566,12 @@
     <string name="obwodka_opis">Thin border around bubbles</string>
     <string name="edytuj_recznie">Edit manually</string>
     <string name="edytuj_recznie_opis">Start a custom style from the current one</string>
+    <string name="kopiuj_wiecej">Copy…</string>
+    <string name="kopiuj_fragment">Copy part…</string>
+    <string name="kopiuj_fragment_wiersz">Select text, codes, numbers, links</string>
+    <string name="kopiuj_fragment_opis">Press and hold the text to select a part</string>
+    <string name="kopiuj_calosc">Copy all</string>
+    <string name="numer_nadawcy">Sender’s number</string>
+    <string name="odnosnik">Link</string>
+    <string name="adres_email">Email</string>
 </resources>

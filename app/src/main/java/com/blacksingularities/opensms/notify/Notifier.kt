@@ -33,6 +33,8 @@ import com.blacksingularities.opensms.data.MessageStore
 import com.blacksingularities.opensms.data.Settings
 import com.blacksingularities.opensms.sms.MessageSender
 import com.blacksingularities.opensms.sms.async
+import com.blacksingularities.opensms.ui.CopyActivity
+import com.blacksingularities.opensms.util.NotificationText
 import com.blacksingularities.opensms.util.OneTimeCode
 
 /**
@@ -150,49 +152,64 @@ object Notifier {
             n.setShortcutId(id).setLocusId(LocusIdCompat(id))
         }
 
+        // Najwyżej trzy przyciski z krótkimi podpisami – więcej system ucina. Kolejność: kod, odpowiedź, kopiowanie, przeczytane.
         // Nadawcy alfanumeryczni nie przyjmują wiadomości – odpowiedź z powiadomienia byłaby ślepym zaułkiem.
-        if (addresses.any { canReplyTo(it) }) {
-            val reply = RemoteInput.Builder(NotificationActionReceiver.KEY_REPLY).setLabel(tr(R.string.odpowiedz)).build()
-            val replyIntent = PendingIntent.getBroadcast(
-                context,
-                threadId.toInt(),
-                Intent(context, NotificationActionReceiver::class.java)
-                    .setAction(NotificationActionReceiver.ACTION_REPLY)
-                    .putExtra(EXTRA_THREAD, threadId),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
-            )
+        val canReply = addresses.any { canReplyTo(it) }
+        // Kod kopiujemy tylko z wiadomości przychodzącej – tak samo jak znaczek w dymku rozmowy.
+        val code = if (s.copyCodeAction && last.incoming) OneTimeCode.find(last.body) else null
+        val copyable = if (s.notificationPreview) unread.filter { it.body.isNotBlank() }.map { it.body.trim().take(MAX_COPY) } else emptyList()
+        if (code != null) n.addAction(copyCodeAction(context, threadId, code))
+        if (canReply) n.addAction(replyAction(context, threadId))
+        if (copyable.isNotEmpty()) n.addAction(copyTextAction(context, threadId, title, addresses, copyable))
+        // Przy komplecie przycisków „Przeczytane” ustępuje miejsca: kopiowanie kodu i odpowiedź też oznaczają rozmowę.
+        if (code == null || !canReply || copyable.isEmpty()) {
             n.addAction(
-                NotificationCompat.Action.Builder(R.drawable.ic_action_reply, tr(R.string.odpowiedz_2), replyIntent)
-                    .addRemoteInput(reply)
-                    .setAllowGeneratedReplies(true)
-                    .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
+                NotificationCompat.Action.Builder(R.drawable.ic_action_read, tr(R.string.przeczytane), action(context, NotificationActionReceiver.ACTION_READ, threadId))
+                    .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ)
                     .setShowsUserInterface(false)
                     .build(),
             )
         }
-        n.addAction(
-            NotificationCompat.Action.Builder(R.drawable.ic_action_read, tr(R.string.przeczytane), action(context, NotificationActionReceiver.ACTION_READ, threadId))
-                .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ)
-                .setShowsUserInterface(false)
-                .build(),
-        )
-        // Kod kopiujemy tylko z wiadomości przychodzącej – tak samo jak znaczek w dymku rozmowy.
-        if (s.copyCodeAction && last.incoming) {
-            OneTimeCode.find(last.body)?.let { code ->
-                val copy = Intent(context, NotificationActionReceiver::class.java)
-                    .setAction(NotificationActionReceiver.ACTION_COPY)
-                    .putExtra(EXTRA_THREAD, threadId)
-                    .putExtra(NotificationActionReceiver.EXTRA_CODE, code)
-                n.addAction(
-                    NotificationCompat.Action.Builder(
-                        R.drawable.ic_action_copy,
-                        tr(R.string.kopiuj_1, code),
-                        PendingIntent.getBroadcast(context, threadId.toInt() + 7, copy, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE),
-                    ).setShowsUserInterface(false).build(),
-                )
-            }
-        }
         runCatching { NotificationManagerCompat.from(context).notify(threadId.toInt(), n.build()) }
+    }
+
+    private fun copyCodeAction(context: Context, threadId: Long, code: String): NotificationCompat.Action {
+        val copy = Intent(context, NotificationActionReceiver::class.java)
+            .setAction(NotificationActionReceiver.ACTION_COPY)
+            .putExtra(EXTRA_THREAD, threadId)
+            .putExtra(NotificationActionReceiver.EXTRA_CODE, code)
+        val pending = PendingIntent.getBroadcast(context, threadId.toInt() + 7, copy, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        return NotificationCompat.Action.Builder(R.drawable.ic_action_copy, tr(R.string.kopiuj_1, code), pending)
+            .setShowsUserInterface(false)
+            .build()
+    }
+
+    private fun replyAction(context: Context, threadId: Long): NotificationCompat.Action {
+        val reply = RemoteInput.Builder(NotificationActionReceiver.KEY_REPLY).setLabel(tr(R.string.odpowiedz)).build()
+        val intent = Intent(context, NotificationActionReceiver::class.java)
+            .setAction(NotificationActionReceiver.ACTION_REPLY)
+            .putExtra(EXTRA_THREAD, threadId)
+        val pending = PendingIntent.getBroadcast(context, threadId.toInt(), intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
+        return NotificationCompat.Action.Builder(R.drawable.ic_action_reply, tr(R.string.odpowiedz_2), pending)
+            .addRemoteInput(reply)
+            .setAllowGeneratedReplies(true)
+            .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
+            .setShowsUserInterface(false)
+            .build()
+    }
+
+    /** „Kopiuj…”: okno z pełną treścią (powiadomienie potrafi ją uciąć) i fragmentami do skopiowania. */
+    private fun copyTextAction(context: Context, threadId: Long, title: String, addresses: List<String>, texts: List<String>): NotificationCompat.Action {
+        val sender = addresses.singleOrNull()?.takeIf { canReplyTo(it) }
+        val intent = Intent(context, CopyActivity::class.java)
+            .putExtra(CopyActivity.EXTRA_TITLE, title)
+            .putExtra(CopyActivity.EXTRA_SENDER, sender)
+            .putStringArrayListExtra(CopyActivity.EXTRA_TEXTS, ArrayList(texts))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        val pending = PendingIntent.getActivity(context, threadId.toInt(), intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        return NotificationCompat.Action.Builder(R.drawable.ic_action_copy, tr(R.string.kopiuj_wiecej), pending)
+            .setShowsUserInterface(true)
+            .build()
     }
 
     fun cancel(context: Context, threadId: Long) {
@@ -214,6 +231,7 @@ object Notifier {
             .setCategory(NotificationCompat.CATEGORY_ERROR)
             .setContentTitle(tr(R.string.nie_wyslano_do_1, title))
             .setContentText(tr(R.string.s_1_dotknij_aby_ponowic, reason))
+            .setStyle(NotificationCompat.BigTextStyle().bigText(tr(R.string.s_1_dotknij_aby_ponowic, reason)))
             .setContentIntent(openThreadIntent(context, threadId))
             .setAutoCancel(true)
             .build()
@@ -230,6 +248,7 @@ object Notifier {
             .setLargeIcon(NotificationAvatars.largeIcon(context, addresses))
             .setContentTitle(tr(R.string.mms_od_1, title))
             .setContentText(tr(R.string.nie_udalo_sie_pobrac_wlacz))
+            .setStyle(NotificationCompat.BigTextStyle().bigText(tr(R.string.nie_udalo_sie_pobrac_wlacz)))
             .setContentIntent(openThreadIntent(context, threadId))
             .setAutoCancel(true)
             .build()
@@ -298,13 +317,15 @@ object Notifier {
     private fun previewText(preview: Boolean, m: Message): String = when {
         !preview -> tr(R.string.nowa_wiadomosc)
         m.pendingUrl != null -> tr(R.string.mms_do_pobrania)
-        m.body.isNotBlank() -> m.body.trim()
+        m.body.isNotBlank() -> NotificationText.compact(m.body)
         m.media.any { it.isImage } -> tr(R.string.zdjecie)
         m.media.any { it.isVideo } -> "🎬 " + tr(R.string.film)
         m.media.any { it.isAudio } -> "🎵 " + tr(R.string.nagranie)
         else -> tr(R.string.zalacznik)
     }
 
+    /** Najdłuższa treść przekazywana do okna kopiowania (limit rozmiaru intencji). */
+    private const val MAX_COPY = 4000
     private const val FAILED_BASE = 1_000_000
     private const val SCHEDULED_BASE = 2_000_000
     private const val CONFIRM_BASE = 3_000_000

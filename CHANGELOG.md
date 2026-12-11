@@ -1,5 +1,12 @@
 # Zmiany
 
+## 1.6.0
+
+- **Kopiowanie prosto z powiadomienia**: nowy przycisk „Kopiuj…” otwiera okno z pełną treścią wiadomości (także tą, której powiadomienie nie mieści). Można zaznaczyć palcem dowolny fragment albo jednym dotknięciem skopiować kod, numer, link, e-mail, numer nadawcy lub całość.
+- **Kopiowanie fragmentu w rozmowie**: przytrzymaj wiadomość i wybierz „Kopiuj fragment…”.
+- **Mniej ucięte powiadomienia**: kod z dalszej części SMS-a widać od razu na początku, znikają puste linie i techniczne dopiski, a przycisk kopiowania kodu jest pierwszy. Komunikaty o błędach wysyłania i pobierania MMS rozwijają się w całości.
+- Większy znaczek kopiowania kodu na dymku – łatwiej w niego trafić.
+
 ## 1.5.5
 
 - Obok „Postaw kawę” jest teraz także link PayPal do wsparcia rozwoju.

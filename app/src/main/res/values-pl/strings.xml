@@ -566,4 +566,12 @@
     <string name="obwodka_opis">Cienka ramka dookoła dymków</string>
     <string name="edytuj_recznie">Edytuj ręcznie</string>
     <string name="edytuj_recznie_opis">Zacznij własny styl od obecnego</string>
+    <string name="kopiuj_wiecej">Kopiuj…</string>
+    <string name="kopiuj_fragment">Kopiuj fragment…</string>
+    <string name="kopiuj_fragment_wiersz">Zaznaczanie tekstu, kody, numery, linki</string>
+    <string name="kopiuj_fragment_opis">Przytrzymaj tekst, aby zaznaczyć fragment</string>
+    <string name="kopiuj_calosc">Kopiuj całość</string>
+    <string name="numer_nadawcy">Numer nadawcy</string>
+    <string name="odnosnik">Link</string>
+    <string name="adres_email">E-mail</string>
 </resources>
