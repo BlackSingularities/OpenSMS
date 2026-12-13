@@ -6,24 +6,18 @@ import com.blacksingularities.opensms.tr
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.foundation.layout.offset
 import android.content.Intent
 import android.net.Uri
 import android.provider.ContactsContract
 import android.util.Patterns
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -34,11 +28,11 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -53,6 +47,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Archive
@@ -97,13 +93,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -111,6 +101,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
@@ -122,6 +114,7 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.blacksingularities.opensms.data.Box as MsgBox
 import com.blacksingularities.opensms.data.Contacts
@@ -622,8 +615,6 @@ private fun MessageBubble(
     val onlyEmoji = style.bigEmoji && body.isNotBlank() && m.media.isEmpty() && body.length <= 12 && body.none { it.isLetterOrDigit() }
     // Kod liczymy z treści pokazywanej w dymku, żeby zakres zgadzał się po zamianie emotikon na emoji.
     val codes = remember(body, m.incoming) { if (m.incoming) OneTimeCode.findAll(body) else emptyList() }
-    // Jeden kod ma znaczek w rogu dymka; kilka kodów – osobny przycisk dla każdego pod treścią.
-    val single = codes.singleOrNull()
     var copied by remember(codes) { mutableStateOf<String?>(null) }
     LaunchedEffect(copied) {
         if (copied != null) {
@@ -636,12 +627,12 @@ private fun MessageBubble(
         if (vm.settings.haptics) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         copied = code
     }
+    val onCode: (String) -> Unit = { if (selecting) onToggle() else copyCode(it) }
 
     Row(
         Modifier
             .fillMaxWidth()
             .padding(top = if (groupedWithNewer) style.dp(style.spacing.joined) else style.dp(style.spacing.gap))
-            // Tło bez przycinania – znaczek kopiowania kodu może wystawać poza dymek.
             .background(if (isPicked) Color.White.copy(alpha = 0.10f) else Color.Transparent, RoundedCornerShape(14.dp))
             .then(
                 if (selecting) {
@@ -683,11 +674,6 @@ private fun MessageBubble(
                     modifier = Modifier.padding(start = style.dp(12f), bottom = 2.dp),
                 )
             }
-            // Dymek jest przycinany do kształtu, więc znaczek kopiowania kodu rysujemy w nakładce
-            // nad nim — dzięki temu może wystawać poza krawędź dymka.
-            var bubbleOrigin by remember { mutableStateOf(Offset.Zero) }
-            var codeAnchor by remember(single) { mutableStateOf<Offset?>(null) }
-            Box(Modifier.onGloballyPositioned { bubbleOrigin = it.positionInRoot() }) {
             Column(
                 Modifier
                     .widthIn(max = maxWidth)
@@ -728,66 +714,21 @@ private fun MessageBubble(
                 }
                 if (body.isNotEmpty()) {
                     CodeAwareText(
-                        annotated = linkify(body, highlight, colors, codes, copied, copyCode),
-                        codeRange = single?.range,
+                        text = linkify(body, highlight, colors, codes, copied, onCode),
+                        codes = codes,
+                        copied = copied,
                         style = style,
                         color = colors.content,
                         fontSize = if (onlyEmoji) style.sp(40f) else style.sp(16f),
                         lineHeight = if (onlyEmoji) style.sp(46f) else style.sp(21f),
-                        onAnchor = { codeAnchor = it },
+                        onCopy = onCode,
                     )
-                    if (codes.size > 1) CodeChips(codes.map { it.code }, copied, style, colors, onCopy = { if (selecting) onToggle() else copyCode(it) })
                 }
                 }
-            }
-            val anchor = codeAnchor
-            if (single != null && anchor != null) {
-                CopyCodeBadge(
-                    modifier = Modifier.align(Alignment.TopEnd),
-                    copied = copied != null,
-                    style = style,
-                    dark = colors.lightBackground,
-                    bubble = colors.background,
-                    onCopy = { copyCode(single.code) },
-                )
-            }
             }
             if (reactions.isNotEmpty()) ReactionChips(reactions, style)
             if (statusVisible) {
                 StatusLine(vm, m, expanded || showStatus, style)
-            }
-        }
-    }
-}
-
-/** Kilka kodów w jednej wiadomości: pod treścią przycisk „ikona + kod” dla każdego z nich. */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun CodeChips(codes: List<String>, copied: String?, style: MessageStyle, colors: BubbleColors, onCopy: (String) -> Unit) {
-    FlowRow(
-        Modifier.padding(start = style.dp(14f), end = style.dp(14f), bottom = style.dp(11f)),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        codes.forEach { code ->
-            val done = code == copied
-            Row(
-                Modifier
-                    .heightIn(min = 40.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(if (done) Palette.Ok.copy(alpha = 0.28f) else colors.content.copy(alpha = 0.10f))
-                    .clickable(onClickLabel = tr(R.string.kopiuj_kod)) { onCopy(code) }
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    if (done) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                    if (done) tr(R.string.skopiowano) else tr(R.string.kopiuj_kod),
-                    tint = colors.content,
-                    modifier = Modifier.size(16.dp),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(code, color = colors.content, fontSize = style.sp(15f), fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -822,102 +763,68 @@ private fun ReactionChips(reactions: List<Reactions.Pick>, style: MessageStyle) 
 }
 
 /**
- * Treść dymka; przy kodzie jednorazowym zgłasza (w układzie okna) punkt prawego górnego rogu kodu,
- * w którym nakładka dymka rysuje znaczek kopiowania.
+ * Treść dymka; za każdym kodem jednorazowym stoi mała ikona kopiowania. Ikona jest częścią tekstu
+ * (ma w wierszu własne miejsce), więc nie zasłania liter, a dalsza treść zaczyna się dopiero za nią.
  */
 @Composable
 private fun CodeAwareText(
-    annotated: AnnotatedString,
-    codeRange: IntRange?,
+    text: AnnotatedString,
+    codes: List<OneTimeCode.Found>,
+    copied: String?,
     style: MessageStyle,
     color: Color,
     fontSize: TextUnit,
     lineHeight: TextUnit,
-    onAnchor: (Offset?) -> Unit,
+    onCopy: (String) -> Unit,
 ) {
-    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
-    val range = codeRange
-    // Zakres przychodzi prosto z detektora, więc nie może rozjechać się z kodem w dymku.
-    Box(Modifier.padding(horizontal = style.dp(14f), vertical = style.dp(9f))) {
-        Text(
-            annotated,
-            color = color,
-            fontSize = fontSize,
-            lineHeight = lineHeight,
-            onTextLayout = { layout = it },
-            modifier = Modifier.onGloballyPositioned { coords ->
-                val l = layout
-                if (range == null || l == null || range.last >= l.layoutInput.text.length) {
-                    onAnchor(null)
-                } else {
-                    val box = l.getBoundingBox(range.last)
-                    val top = l.getLineTop(l.getLineForOffset(range.last))
-                    onAnchor(coords.localToRoot(Offset(box.right, top)))
-                }
-            },
-        )
+    val annotated = if (codes.isEmpty()) text else buildAnnotatedString {
+        var pos = 0
+        codes.forEachIndexed { i, found ->
+            val end = found.range.last + 1
+            append(text.subSequence(pos, end))
+            appendInlineContent("copy$i")
+            pos = end
+        }
+        append(text.subSequence(pos, text.length))
     }
+    val icons = codes.withIndex().associate { (i, found) ->
+        "copy$i" to InlineTextContent(Placeholder(1.15.em, 1.em, PlaceholderVerticalAlign.TextTop)) {
+            CopyCodeIcon(found.code == copied, color) { onCopy(found.code) }
+        }
+    }
+    Text(
+        annotated,
+        color = color,
+        fontSize = fontSize,
+        lineHeight = lineHeight,
+        inlineContent = icons,
+        modifier = Modifier.padding(horizontal = style.dp(14f), vertical = style.dp(9f)),
+    )
 }
 
-/**
- * Znaczek kopiowania kodu: większy cel dotyku (niewidoczna otoczka), delikatny cień
- * i obwódka; po skopiowaniu zmienia się w zielony ✓. Środek leży w [center] (względem dymka),
- * więc znaczek może wystawać poza krawędź dymka.
- */
+/** Ikona kopiowania przy górnej krawędzi wiersza, tuż za kodem; po skopiowaniu na chwilę zmienia się w ✓. */
 @Composable
-private fun CopyCodeBadge(
-    modifier: Modifier,
-    copied: Boolean,
-    style: MessageStyle,
-    dark: Boolean,
-    bubble: Color,
-    onCopy: () -> Unit,
-) {
-    // Znaczek w prawym górnym rogu dymka, wystaje poza krawędź – nie zasłania tekstu, a łatwo w niego trafić.
-    val d = style.dp(20f).coerceIn(18.dp, 26.dp)
-    val touch = d + 24.dp
-    val shift = (touch - d) / 2 - d * 0.3f
-    val ring by animateColorAsState(
-        if (copied) Palette.Ok.copy(alpha = 0.7f) else if (dark) Color(0x2A000000) else Color.White.copy(alpha = 0.22f),
-        label = "codeRing",
-    )
-    val fill by animateColorAsState(if (copied) Palette.Ok.copy(alpha = 0.18f).compositeOver(bubble) else bubble, label = "codeFill")
-    val ink = if (copied) Palette.Ok else if (dark) Palette.Ink.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.8f)
-    val press by animateFloatAsState(if (copied) 1.08f else 1f, label = "codeScale")
+private fun CopyCodeIcon(copied: Boolean, color: Color, onCopy: () -> Unit) {
     Box(
-        modifier
-            .offset(x = shift, y = -shift)
-            .size(touch)
-            .clip(CircleShape)
+        Modifier
+            .fillMaxSize()
+            .clip(RoundedCornerShape(4.dp))
             .clickable(onClickLabel = tr(R.string.kopiuj_kod), onClick = onCopy),
-        contentAlignment = Alignment.Center,
+        contentAlignment = Alignment.TopEnd,
     ) {
-        Box(
-            Modifier
-                .graphicsLayer { scaleX = press; scaleY = press }
-                .size(d)
-                .shadow(2.dp, CircleShape)
-                .clip(CircleShape)
-                .background(fill)
-                .border(1.dp, ring, CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            AnimatedContent(copied, transitionSpec = { (fadeIn() + scaleIn(initialScale = 0.6f)) togetherWith fadeOut() }, label = "codeIcon") { done ->
-                Icon(
-                    if (done) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                    if (done) tr(R.string.skopiowano) else tr(R.string.kopiuj_kod),
-                    tint = ink,
-                    modifier = Modifier.size(d * 0.6f),
-                )
-            }
-        }
+        Icon(
+            if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+            if (copied) tr(R.string.skopiowano) else tr(R.string.kopiuj_kod),
+            tint = color.copy(alpha = if (copied) 1f else 0.8f),
+            modifier = Modifier.fillMaxHeight(0.8f).aspectRatio(1f),
+        )
     }
 }
 
 /**
  * Próbka rozmowy do podglądu w ustawieniach – te same kształty, kolory i skala co w rozmowie.
  * Pokazuje każde ustawienie wyglądu: szerokość (długa wiadomość), odstępy, godzinę, nagłówek dnia,
- * awatary w grupie, duże emoji, emotikony i znaczek kopiowania kodu.
+ * awatary w grupie, duże emoji, emotikony i ikonę kopiowania kodu.
  */
 @Composable
 fun MessageStylePreview(style: MessageStyle, modifier: Modifier = Modifier) {
@@ -935,7 +842,7 @@ fun MessageStylePreview(style: MessageStyle, modifier: Modifier = Modifier) {
     }
 }
 
-/** Dymek z kodem w podglądzie – ten sam wygląd co w rozmowie, łącznie z wystającym znaczkiem kopiowania. */
+/** Dymek z kodem w podglądzie – ten sam wygląd co w rozmowie, łącznie z ikoną kopiowania za kodem. */
 @Composable
 private fun PreviewCodeBubble(style: MessageStyle, max: Dp) {
     val c = style.colors(false)
@@ -943,29 +850,26 @@ private fun PreviewCodeBubble(style: MessageStyle, max: Dp) {
     val text = tr(R.string.twoj_kod_logowania_482913)
     var copied by remember { mutableStateOf(false) }
     LaunchedEffect(copied) { if (copied) { delay(1800); copied = false } }
-    var origin by remember { mutableStateOf(Offset.Zero) }
-    var anchor by remember { mutableStateOf<Offset?>(null) }
     Column(Modifier.fillMaxWidth().padding(top = style.dp(style.spacing.gap))) {
-        Box(Modifier.onGloballyPositioned { origin = it.positionInRoot() }) {
-            Box(
-                Modifier
-                    .widthIn(max = max)
-                    .bubbleSurface(style, c, sh, out = false),
-            ) {
-                ProvideTextStyle(if (c.mono) LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace) else LocalTextStyle.current) {
-                val preview = remember(text) { OneTimeCode.findIn(text) }
+        Box(
+            Modifier
+                .widthIn(max = max)
+                .bubbleSurface(style, c, sh, out = false),
+        ) {
+            ProvideTextStyle(if (c.mono) LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace) else LocalTextStyle.current) {
+                val codes = remember(text) { OneTimeCode.findAll(text) }
+                val copiedCode = codes.firstOrNull()?.code.takeIf { copied }
                 CodeAwareText(
-                    annotated = linkify(text, null, c, listOfNotNull(preview), preview?.code.takeIf { copied }) { copied = true },
-                    codeRange = preview?.range,
+                    text = linkify(text, null, c, codes, copiedCode) { copied = true },
+                    codes = codes,
+                    copied = copiedCode,
                     style = style,
                     color = c.content,
                     fontSize = style.sp(16f),
                     lineHeight = style.sp(21f),
-                    onAnchor = { anchor = it },
+                    onCopy = { copied = true },
                 )
-                }
             }
-            if (anchor != null) CopyCodeBadge(Modifier.align(Alignment.TopEnd), copied, style, c.lightBackground, c.background) { copied = true }
         }
         if (style.timeMode != TimeMode.TAP) PreviewTime(style, "18:07", out = false)
     }
@@ -1213,7 +1117,7 @@ private fun MessageActions(
     onDelete: () -> Unit,
 ) {
     val context = LocalContext.current
-    // Tak samo jak znaczek w dymku: kod tylko w wiadomościach przychodzących.
+    // Tak samo jak ikona w dymku: kod tylko w wiadomościach przychodzących.
     val codes = remember(m.body, m.incoming) { if (m.incoming) OneTimeCode.findAll(m.body).map { it.code } else emptyList() }
     ActionSheet(title = m.body.take(120).ifEmpty { if (m.media.isNotEmpty()) tr(R.string.zalacznik_mms) else null }, onDismiss = onDismiss) {
         if (canReact && m.body.isNotBlank() && m.box != MsgBox.FAILED) {

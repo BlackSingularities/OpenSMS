@@ -1,5 +1,10 @@
 # Zmiany
 
+## 1.6.2
+
+- **Ikona kopiowania tuż za kodem**: mała ikona stoi w tekście zaraz za kodem, przy górnej krawędzi wiersza, i nie zasłania treści – dalszy tekst zaczyna się za nią.
+- Przy kilku kodach w wiadomości każdy ma własną ikonę; zastąpiły one przyciski pod treścią.
+
 ## 1.6.1
 
 - **Kilka kodów w jednej wiadomości**: każdy kod jest wyróżniony w treści i ma pod nią własny przycisk z ikoną kopiowania. Rozpoznawane są m.in. „Kod 1: … kod 2: …”, „PIN … PUK …” i listy kodów.
