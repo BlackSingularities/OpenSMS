@@ -43,7 +43,7 @@ Najnowszy plik jest zawsze w **[Releases → Latest](../../releases/latest)**. K
 | Funkcja | Opis |
 |---|---|
 | **SMS** | Wiadomości wieloczęściowe, licznik znaków i części, raporty doręczenia, ponawianie nieudanych jednym dotknięciem. |
-| **MMS** | Zdjęcia, filmy, nagrania, pliki i wizytówki (vCard). Zdjęcia zmniejszane do limitu operatora. Własny koder/dekoder PDU – wysyłanie i pobieranie bez bibliotek zewnętrznych. |
+| **MMS** | Zdjęcia, filmy, nagrania, pliki i wizytówki (vCard). Zdjęcia i filmy zmniejszane do limitu operatora, nagrywanie głosu, planowanie, raporty doręczenia i ponawianie. Własny koder/dekoder PDU – wysyłanie i pobieranie bez bibliotek zewnętrznych. |
 | **Rozmowy grupowe** | Jako MMS (wszyscy widzą odpowiedzi) albo osobny SMS do każdego. |
 | **Linki i kody** | Klikalne adresy, e-maile i numery; przycisk „Kopiuj kod” przy kodach jednorazowych. |
 | **Dual SIM** | Wybór karty przy każdej wiadomości i domyślna karta. |
@@ -66,7 +66,7 @@ Najnowszy plik jest zawsze w **[Releases → Latest](../../releases/latest)**. K
 - Ukrywanie treści w powiadomieniach.
 
 ### Kopia i statystyki
-- Eksport wszystkich SMS do pliku JSON i import bez duplikatów.
+- Pełna kopia zapasowa (SMS, MMS, ustawienia, szablony, blokady) z opcjonalnym szyfrowaniem hasłem i przywracanie bez duplikatów.
 - Statystyki: liczba wiadomości, najczęstsi rozmówcy, pora dnia.
 
 ## Aktualizacje

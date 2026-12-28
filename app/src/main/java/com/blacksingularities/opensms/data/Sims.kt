@@ -42,7 +42,21 @@ object Sims {
     }.getOrNull()
 
     /** Własne numery (do pominięcia siebie w rozmowach grupowych MMS). */
-    fun ownNumbers(context: Context): Set<String> = active(context).mapNotNull { it.number?.let(::normalizeNumber) }.toSet()
+    fun ownNumbers(context: Context): Set<String> {
+        val s = Settings.get(context)
+        val typed = s.ownNumber.split(',', ';').map { normalizeNumber(it) }.filter { it.isNotBlank() }
+        val sims = active(context).mapNotNull { it.number?.let(::normalizeNumber) }
+        // Numer zgadnięty z MMS-ów tylko wtedy, gdy nie ma pewniejszego źródła.
+        return (typed + sims).ifEmpty { s.learnedNumbers }.toSet()
+    }
+
+    /** MMS wysłany do jednej osoby przyszedł do nas, więc jego odbiorca to nasz numer. */
+    fun learnOwnNumber(context: Context, from: String, to: List<String>) {
+        val a = normalizeNumber(to.singleOrNull() ?: return)
+        if (a.any { it.isLetter() } || a.count { it.isDigit() } < 9 || sameAddress(a, from)) return
+        val s = Settings.get(context)
+        if (s.learnedNumbers.none { sameAddress(it, a) }) s.learnedNumbers = s.learnedNumbers + a
+    }
 
     fun defaultSmsSubId(): Int = SubscriptionManager.getDefaultSmsSubscriptionId()
 

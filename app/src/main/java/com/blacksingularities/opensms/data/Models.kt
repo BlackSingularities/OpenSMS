@@ -59,6 +59,19 @@ data class Message(
     val media: List<MmsPart> get() = parts.filter { it.isMedia }
 }
 
+/** Wiersz MMS z bazy systemu (czas w sekundach) – do kopii zapasowej. */
+data class MmsRow(
+    val id: Long,
+    val threadId: Long,
+    val date: Long,
+    val dateSent: Long,
+    val box: Int,
+    val read: Boolean,
+    val subject: String?,
+    val type: Int,
+    val messageId: String?,
+)
+
 data class Contact(
     val id: Long,
     val name: String,

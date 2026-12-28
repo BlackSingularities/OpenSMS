@@ -49,7 +49,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.blacksingularities.opensms.ui.components.RoundIcon
 import com.blacksingularities.opensms.ui.components.rememberBitmap
-import com.blacksingularities.opensms.ui.theme.Palette
 
 /** Pełny ekran zdjęcia (powiększanie palcami, dwuklik) albo podgląd filmu z odtwarzaniem w zewnętrznej aplikacji. */
 @Composable
@@ -113,7 +112,7 @@ fun MediaViewer(vm: AppViewModel, s: Screen.Media) {
                 RoundIcon(Icons.Rounded.Close, tr(R.string.zamknij), onClick = { vm.back() })
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                     Text(s.name ?: if (video) tr(R.string.film) else tr(R.string.zdjecie_2), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(s.mime, color = Palette.TextDim, fontSize = 11.sp)
+                    Text(s.mime, color = Color.White.copy(alpha = 0.7f), fontSize = 11.sp)
                 }
                 RoundIcon(Icons.Rounded.Share, tr(R.string.udostepnij), onClick = {
                     runCatching { MediaActions.share(context, s.uri, s.mime, s.name) }.onFailure { vm.toast = it.message }

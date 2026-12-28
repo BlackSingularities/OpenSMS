@@ -48,7 +48,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -120,7 +119,7 @@ fun ComposeScreen(vm: AppViewModel, s: Screen.Compose) {
         Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 2.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             RoundIcon(Icons.AutoMirrored.Rounded.ArrowBack, tr(R.string.wstecz), flat = true, onClick = { vm.back() })
             Column(Modifier.weight(1f).padding(start = 6.dp)) {
-                Text(tr(R.string.nowa_wiadomosc), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Black)
+                Text(tr(R.string.nowa_wiadomosc), color = Palette.Fg, fontSize = 20.sp, fontWeight = FontWeight.Black)
                 if (s.attachments.isNotEmpty() || s.text.isNotEmpty()) {
                     Text(
                         listOfNotNull(
@@ -136,7 +135,7 @@ fun ComposeScreen(vm: AppViewModel, s: Screen.Compose) {
             }
             if (recipients.isNotEmpty() || canUseRaw) {
                 Row(
-                    Modifier.clip(RoundedCornerShape(50)).background(Color.White).clickable { proceed() }.padding(horizontal = 16.dp, vertical = 10.dp),
+                    Modifier.clip(RoundedCornerShape(50)).background(Palette.Fg).clickable { proceed() }.padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(tr(R.string.dalej), color = Palette.Ink, fontWeight = FontWeight.Bold, fontSize = 14.sp)
@@ -164,7 +163,7 @@ fun ComposeScreen(vm: AppViewModel, s: Screen.Compose) {
             ) {
                 recipients.forEach { r ->
                     Row(
-                        Modifier.clip(RoundedCornerShape(50)).background(Color.White).clickable { recipients = recipients - r }.padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                        Modifier.clip(RoundedCornerShape(50)).background(Palette.Fg).clickable { recipients = recipients - r }.padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(Contacts.displayName(context, r), color = Palette.Ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
@@ -179,8 +178,8 @@ fun ComposeScreen(vm: AppViewModel, s: Screen.Compose) {
                             if (v.endsWith(",") || v.endsWith(";")) add(v.dropLast(1)) else query = v
                         },
                         singleLine = true,
-                        textStyle = TextStyle(color = Color.White, fontSize = 15.sp),
-                        cursorBrush = SolidColor(Color.White),
+                        textStyle = TextStyle(color = Palette.Fg, fontSize = 15.sp),
+                        cursorBrush = SolidColor(Palette.Fg),
                         keyboardOptions = KeyboardOptions(keyboardType = if (dialpad) KeyboardType.Phone else KeyboardType.Text, imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = {
                             when {
@@ -214,11 +213,11 @@ fun ComposeScreen(vm: AppViewModel, s: Screen.Compose) {
                         Modifier.fillMaxWidth().clickable { add(query) }.padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Box(Modifier.size(44.dp).clip(CircleShape).background(Color.White), contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(44.dp).clip(CircleShape).background(Palette.Fg), contentAlignment = Alignment.Center) {
                             Icon(Icons.Rounded.Dialpad, null, tint = Palette.Ink)
                         }
                         Column(Modifier.padding(start = 14.dp)) {
-                            Text(tr(R.string.wyslij_do_1, formatNumber(query.trim())), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            Text(tr(R.string.wyslij_do_1, formatNumber(query.trim())), color = Palette.Fg, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                             Text(tr(R.string.numer_spoza_kontaktow), color = Palette.TextDim, fontSize = 12.sp)
                         }
                     }
@@ -278,7 +277,7 @@ private fun PersonRow(
         Avatar(name, photo, size = 44.dp, colored = colored, selected = chosen)
         Column(Modifier.weight(1f).padding(start = 14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(name, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                Text(name, color = Palette.Fg, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 if (starred) Icon(Icons.Rounded.Star, tr(R.string.ulubiony), tint = Palette.TextDim, modifier = Modifier.padding(start = 4.dp).size(14.dp))
             }
             Text(subtitle, color = Palette.TextDim, fontSize = 12.sp, maxLines = 1)

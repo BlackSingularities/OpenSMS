@@ -64,7 +64,7 @@ object Contacts {
     fun title(context: Context, addresses: List<String>): String = when {
         addresses.isEmpty() -> tr(R.string.brak_odbiorcy)
         addresses.size == 1 -> displayName(context, addresses[0])
-        else -> addresses.joinToString(", ") { displayName(context, it).substringBefore(' ') }
+        else -> addresses.joinToString(", ") { lookup(context, it)?.name?.substringBefore(' ') ?: formatNumber(it) }
     }
 
     fun isKnown(context: Context, address: String) = lookup(context, address) != null

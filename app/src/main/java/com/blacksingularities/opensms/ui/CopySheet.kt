@@ -29,7 +29,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -81,7 +80,7 @@ fun CopySheet(
         ) {
             Text(
                 title,
-                color = Color.White,
+                color = Palette.Fg,
                 fontSize = 17.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
@@ -97,7 +96,7 @@ fun CopySheet(
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                 SelectionContainer {
                     Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        texts.forEach { Text(it, color = Color.White, fontSize = 17.sp, lineHeight = 24.sp) }
+                        texts.forEach { Text(it, color = Palette.Fg, fontSize = 17.sp, lineHeight = 24.sp) }
                     }
                 }
                 Column(Modifier.padding(top = 10.dp)) {

@@ -50,6 +50,25 @@ class PduTest {
         assertNotNull(p.expiry)
     }
 
+    private fun retrieveConf(status: Int?, withBody: Boolean): Pdu.Parsed {
+        val b = java.io.ByteArrayOutputStream()
+        b.write(0x8C); b.write(0x84)
+        b.write(0x8D); b.write(0x92)
+        if (status != null) { b.write(0x99); b.write(status) }
+        // Content-Type: text/plain i treść.
+        if (withBody) { b.write(0x84); b.write(0x83); b.write("hej".toByteArray()) }
+        return Pdu.parse(b.toByteArray())
+    }
+
+    @Test
+    fun `blad pobrania nie udaje wiadomosci`() {
+        org.junit.Assert.assertTrue(retrieveConf(null, true).isRetrieved)
+        org.junit.Assert.assertTrue(retrieveConf(0x80, true).isRetrieved)
+        org.junit.Assert.assertFalse(retrieveConf(0xE2, false).isRetrieved)
+        org.junit.Assert.assertFalse(retrieveConf(0xC0, true).isRetrieved)
+        org.junit.Assert.assertFalse(retrieveConf(null, false).isRetrieved)
+    }
+
     @Test
     fun acknowledge() {
         val p = Pdu.parse(Pdu.encodeAcknowledgeInd("xyz"))

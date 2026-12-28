@@ -55,6 +55,7 @@ object ConversationShortcuts {
     fun remove(context: Context, threadIds: Collection<Long>) {
         val ids = threadIds.map { id(it) }
         if (ids.isEmpty()) return
+        threadIds.forEach { Notifier.dropSoundChannel(context, it) }
         runCatching { ShortcutManagerCompat.removeDynamicShortcuts(context, ids) }
         runCatching { ShortcutManagerCompat.removeLongLivedShortcuts(context, ids) }
     }

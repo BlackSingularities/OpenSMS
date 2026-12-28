@@ -17,6 +17,8 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.blacksingularities.opensms.data.Attachment
+import com.blacksingularities.opensms.data.Backup
+import com.blacksingularities.opensms.data.BackupLockedException
 import com.blacksingularities.opensms.data.Box
 import com.blacksingularities.opensms.data.Contact
 import com.blacksingularities.opensms.data.Contacts
@@ -28,11 +30,16 @@ import com.blacksingularities.opensms.data.Settings
 import com.blacksingularities.opensms.data.SimCard
 import com.blacksingularities.opensms.data.Sims
 import com.blacksingularities.opensms.mms.MmsDownloader
+import com.blacksingularities.opensms.mms.MmsRetry
 import com.blacksingularities.opensms.mms.MmsSender
 import com.blacksingularities.opensms.notify.ConversationShortcuts
 import com.blacksingularities.opensms.notify.Notifier
 import com.blacksingularities.opensms.schedule.Scheduler
 import com.blacksingularities.opensms.sms.MessageSender
+import com.blacksingularities.opensms.sms.NotSentException
+import com.blacksingularities.opensms.sms.receiverScope
+import com.blacksingularities.opensms.data.expiredThreads
+import com.blacksingularities.opensms.data.revivedThreads
 import com.blacksingularities.opensms.update.UpdateManager
 import com.blacksingularities.opensms.update.UpdateState
 import com.blacksingularities.opensms.update.isNewer
@@ -52,6 +59,9 @@ sealed interface Screen {
         val text: String = "",
         val attachments: List<Attachment> = emptyList(),
         val highlight: String? = null,
+        /** Wiadomość z wyszukiwania (klucz) i ile wiadomości wczytać, żeby się na liście znalazła. */
+        val focus: String? = null,
+        val limit: Int = 0,
     ) : Screen
 
     data class Compose(val text: String = "", val attachments: List<Attachment> = emptyList()) : Screen
@@ -105,6 +115,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var locked by mutableStateOf(settings.appLock)
     private var backgroundAt = 0L
 
+    /** Aktywność na pierwszym planie. Proces żyje też w tle i dalej odświeża dane. */
+    @Volatile
+    private var foreground = false
+
+    /** Użytkownik naprawdę widzi otwartą rozmowę – tylko wtedy wolno oznaczać ją jako przeczytaną. */
+    private val canRead: Boolean get() = foreground && !locked
+
+    fun unlocked() {
+        locked = false
+        syncOpenThread()
+    }
+
     fun onBackground() {
         backgroundAt = System.currentTimeMillis()
     }
@@ -150,7 +172,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     /** Cofnięcie ostatniej operacji – pokazywane jako „Cofnij” przy komunikacie. */
     var undo by mutableStateOf<(() -> Unit)?>(null)
-    private var hiddenMessages = emptySet<Long>()
+    private var hiddenMessages: Set<String> = settings.pendingDelete.map { it.substringBefore(':') }.toSet()
     var update by mutableStateOf<UpdateState>(UpdateState.Idle)
     var updateBannerHidden by mutableStateOf(false)
     var stats by mutableStateOf<Stats?>(null)
@@ -187,6 +209,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (settings.autoUpdateCheck) checkUpdate(silent = true)
         viewModelScope.launch(Dispatchers.IO) { MmsDownloader.cleanup(ctx) }
         purgeTrash()
+        finishDeletes()
+        viewModelScope.launch(Dispatchers.IO) { runCatching { Scheduler.rearmOnStart(ctx) } }
     }
 
     private var contactsWatched = false
@@ -245,11 +269,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         onScreenChanged()
     }
 
-    fun openThread(threadId: Long, highlight: String? = null) {
+    fun openThread(threadId: Long, highlight: String? = null, focus: Message? = null) {
         viewModelScope.launch {
-            val addresses = withContext(Dispatchers.IO) { store.threadAddresses(threadId) }
+            val (addresses, limit) = withContext(Dispatchers.IO) {
+                store.threadAddresses(threadId) to (focus?.let { store.countSince(threadId, it.date) + FOCUS_CONTEXT } ?: 0)
+            }
             val draft = settings.drafts[threadId].orEmpty()
-            val target = Screen.Thread(threadId, addresses, text = draft, highlight = highlight)
+            val target = Screen.Thread(threadId, addresses, text = draft, highlight = highlight, focus = focus?.key, limit = limit)
             if (screen is Screen.Thread || screen is Screen.Compose) replace(target) else push(target)
         }
     }
@@ -265,8 +291,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun existingThread(addresses: List<String>): Long? {
-        val wanted = addresses.map { com.blacksingularities.opensms.data.normalizeNumber(it) }.toSet()
-        return conversations.firstOrNull { c -> c.conv.addresses.map { com.blacksingularities.opensms.data.normalizeNumber(it) }.toSet() == wanted }?.conv?.threadId
+        return conversations.firstOrNull { c ->
+            val own = c.conv.addresses
+            own.size == addresses.size && addresses.all { a -> own.any { com.blacksingularities.opensms.data.sameAddress(a, it) } }
+        }?.conv?.threadId
     }
 
     private fun onScreenChanged() {
@@ -274,11 +302,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (s is Screen.Thread && s.threadId != null) {
             if (openThreadId != s.threadId) {
                 openThreadId = s.threadId
-                messageLimit = PAGE
+                messageLimit = maxOf(PAGE, s.limit)
                 messages = emptyList()
                 loadMessages(markRead = true)
             }
-            Notifier.activeThread = s.threadId
+            Notifier.activeThread = if (canRead) s.threadId else -1
         } else if (s !is Screen.Media) {
             openThreadId = null
             messages = emptyList()
@@ -290,16 +318,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Aktywność wróciła na pierwszy plan / zeszła z niego. */
     fun onForeground(visible: Boolean) {
-        Notifier.activeThread = if (visible) openThreadId ?: -1 else -1
+        foreground = visible
         if (visible) {
             refreshDefault()
             reload()
-            openThreadId?.let { id ->
-                viewModelScope.launch(Dispatchers.IO) {
-                    store.markRead(id)
-                    Notifier.cancel(ctx, id)
-                }
-            }
+        }
+        syncOpenThread()
+    }
+
+    /** Widoczna rozmowa nie pokazuje powiadomień i jest przeczytana; schowana albo zablokowana – odwrotnie. */
+    private fun syncOpenThread() {
+        val id = openThreadId?.takeIf { canRead }
+        Notifier.activeThread = id ?: -1
+        if (id != null) viewModelScope.launch(Dispatchers.IO) {
+            store.markRead(id)
+            Notifier.cancel(ctx, id)
         }
     }
 
@@ -365,14 +398,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val list = withContext(Dispatchers.IO) {
                 val l = store.messages(id, messageLimit)
-                if (markRead && l.any { it.incoming && !it.read }) {
+                if (markRead && canRead && l.any { it.incoming && !it.read }) {
                     store.markRead(id)
                     Notifier.cancel(ctx, id)
                 }
                 l
             }
             if (openThreadId == id) {
-                messages = list.filter { it.id !in hiddenMessages }
+                messages = list.filter { it.key !in hiddenMessages }
                 canLoadMore = list.size >= messageLimit
             }
         }
@@ -463,12 +496,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         selection = emptySet()
         if (undoable) notify(if (read) tr(R.string.oznaczono_jako_przeczytane) else tr(R.string.oznaczono_jako_nieprzeczytane)) { markRead(ids, !read, undoable = false) }
         viewModelScope.launch(Dispatchers.IO) {
-            ids.forEach {
-                if (read) {
-                    store.markRead(it); Notifier.cancel(ctx, it)
-                } else {
-                    store.markUnread(it)
-                }
+            if (read) {
+                ids.forEach { store.markRead(it); Notifier.cancel(ctx, it) }
+            } else if (ids.map { store.markUnread(it) }.none { it }) {
+                withContext(Dispatchers.Main) { toast = tr(R.string.brak_odebranych) }
             }
         }
     }
@@ -515,8 +546,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Rozmowy dłużej niż 30 dni w koszu znikają na dobre. */
     private fun purgeTrash() {
-        val old = settings.trashedAt().filterValues { System.currentTimeMillis() - it > TRASH_DAYS * 86_400_000L }.keys
-        if (old.isNotEmpty()) viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val trash = settings.trashedAt()
+            if (trash.isEmpty()) return@launch
+            val lastMessage = store.conversations().associate { it.threadId to it.date }
+            // Do rozmowy coś przyszło po wyrzuceniu – wraca na listę zamiast zniknąć z nową wiadomością.
+            settings.toggleTrashed(revivedThreads(trash, lastMessage), false)
+            val old = expiredThreads(trash, lastMessage, System.currentTimeMillis(), TRASH_DAYS * 86_400_000L)
+            if (old.isEmpty()) return@launch
             old.forEach { store.deleteThread(it) }
             settings.forgetThreads(old)
             ConversationShortcuts.remove(ctx, old)
@@ -580,38 +617,94 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             busy = null
             result.onSuccess { r ->
-                launch(Dispatchers.IO) { ConversationShortcuts.push(ctx, r.threadId, target.addresses) }
-                target.threadId?.let { settings.saveDraft(it, "") }
-                settings.saveDraft(r.threadId, "")
-                if (target.threadId == null || target.threadId != r.threadId) {
-                    replace(Screen.Thread(r.threadId, target.addresses))
+                if (r.separate) {
+                    toast = tr(R.string.wyslano_osobno_1, target.addresses.size)
                 } else {
-                    replace(target.copy(text = "", attachments = emptyList(), highlight = null))
-                    loadMessages(markRead = false)
+                    launch(Dispatchers.IO) { ConversationShortcuts.push(ctx, r.threadId, target.addresses) }
                 }
+                // Szkic wpisany już w trakcie wysyłki zostaje.
+                target.threadId?.let { if (settings.drafts[it]?.trim() == text.trim()) settings.saveDraft(it, "") }
+                showSent(target, r.threadId, r.separate)
             }.onFailure {
                 toast = it.message ?: tr(R.string.nie_udalo_sie_wyslac)
-                onFailure()
+                if (it is NotSentException) {
+                    // Wiadomość czeka w rozmowie jako nieudana („ponów”) – powrót treści do pola dawałby duplikaty.
+                    showSent(target, it.threadId, it.separate)
+                } else {
+                    val id = target.threadId
+                    if (indexOfThread(target) >= 0) onFailure()
+                    else if (id != null && settings.drafts[id].isNullOrBlank()) settings.saveDraft(id, text)
+                }
             }
         }
+    }
+
+    private fun indexOfThread(t: Screen.Thread) =
+        stack.indexOfLast { it is Screen.Thread && it.threadId == t.threadId && it.addresses == t.addresses }
+
+    /** Po wysłaniu odświeża ekran, z którego wyszła wiadomość – o ile użytkownik go w tym czasie nie opuścił. */
+    private fun showSent(target: Screen.Thread, threadId: Long, separate: Boolean) {
+        val i = indexOfThread(target)
+        if (i < 0) return
+        // Osobne SMS-y trafiły do rozmów poszczególnych osób, więc nowa „grupa” byłaby pusta.
+        if (separate && target.threadId == null) return home()
+        val next = if (separate || target.threadId == threadId) {
+            (stack[i] as Screen.Thread).copy(text = "", attachments = emptyList(), highlight = null, focus = null)
+        } else {
+            Screen.Thread(threadId, target.addresses)
+        }
+        stack = stack.toMutableList().also { it[i] = next }
+        onScreenChanged()
+        loadMessages(markRead = false)
     }
 
     /** Krótka wiadomość wysyłana bez dotykania pola wpisywania (np. reakcja). */
     fun sendQuick(addresses: List<String>, text: String, subId: Int) {
         if (addresses.isEmpty() || text.isBlank()) return
         viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) { runCatching { MessageSender.send(ctx, addresses, text, emptyList(), subId) } }
+            val result = withContext(Dispatchers.IO) { runCatching { MessageSender.send(ctx, addresses, text, emptyList(), subId, verbatim = true) } }
             result.onSuccess { loadMessages(markRead = false) }
                 .onFailure { toast = it.message ?: tr(R.string.nie_udalo_sie_wyslac) }
         }
     }
 
-    fun schedule(target: Screen.Thread, text: String, time: Long, subId: Int, confirm: Boolean = false) {
-        if (target.addresses.isEmpty() || text.isBlank()) return
-        Scheduler.add(ctx, ScheduledMessage(System.currentTimeMillis(), target.addresses, text.trim(), time, subId, confirm))
-        target.threadId?.let { settings.saveDraft(it, "") }
-        replace(target.copy(text = "", attachments = emptyList()))
+    fun schedule(
+        target: Screen.Thread,
+        text: String,
+        attachments: List<Attachment>,
+        time: Long,
+        subId: Int,
+        confirm: Boolean = false,
+        onFailure: () -> Unit = {},
+    ) {
+        if (target.addresses.isEmpty() || (text.isBlank() && attachments.isEmpty())) return
+        val id = System.currentTimeMillis()
+        busy = if (attachments.isNotEmpty()) tr(R.string.przygotowywanie_mms) else null
+        viewModelScope.launch {
+            val ready = withContext(Dispatchers.IO) { runCatching { MmsSender.prepare(ctx, id, text, attachments, settings.mmsLimit.bytes) } }
+            busy = null
+            ready.onSuccess { files ->
+                Scheduler.add(ctx, ScheduledMessage(id, target.addresses, text.trim(), time, subId, confirm, files))
+                target.threadId?.let { if (settings.drafts[it]?.trim() == text.trim()) settings.saveDraft(it, "") }
+                val i = indexOfThread(target)
+                if (i >= 0) stack = stack.toMutableList().also { it[i] = (it[i] as Screen.Thread).copy(text = "", attachments = emptyList()) }
+                scheduled(time, confirm)
+            }.onFailure {
+                toast = it.message ?: tr(R.string.nie_mozna_odczytac_zalacznika)
+                val thread = target.threadId
+                if (indexOfThread(target) >= 0) onFailure()
+                else if (thread != null && settings.drafts[thread].isNullOrBlank()) settings.saveDraft(thread, text)
+            }
+        }
+    }
+
+    private fun scheduled(time: Long, confirm: Boolean) {
         toast = (if (confirm) tr(R.string.zapytam_o_wyslanie) else tr(R.string.zaplanowano_na)) + formatFull(time).substringBeforeLast(':')
+    }
+
+    /** „Wyślij teraz” na liście zaplanowanych – wpis znika dopiero po przekazaniu do wysłania. */
+    fun sendScheduledNow(id: Long) {
+        viewModelScope.launch(Dispatchers.IO) { Scheduler.sendNow(ctx, id) }
     }
 
     fun saveDraft(threadId: Long?, text: String) {
@@ -635,24 +728,95 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Wiadomość znika od razu, a z telefonu jest usuwana dopiero po czasie na „Cofnij”. */
     fun deleteMessages(list: List<Message>) {
-        val ids = list.map { it.id }.toSet()
-        hiddenMessages = hiddenMessages + ids
-        messages = messages.filter { it.id !in ids }
-        val job = viewModelScope.launch {
-            delay(UNDO_MS)
-            withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) { list.forEach { store.deleteMessage(it) } }
-            hiddenMessages = hiddenMessages - ids
+        val keys = list.map { it.key }.toSet()
+        val entries = list.map { "${it.key}:${it.date}" }.toSet()
+        hiddenMessages = hiddenMessages + keys
+        messages = messages.filter { it.key !in keys }
+        settings.pendingDelete = settings.pendingDelete + entries
+        fun done() {
+            settings.pendingDelete = settings.pendingDelete - entries
+            hiddenMessages = hiddenMessages - keys
             loadMessages(markRead = false)
+        }
+        // Zakres procesu, nie ekranu: wyjście z aplikacji nie przerywa usuwania. Po ubiciu procesu kończy finishDeletes().
+        val job = receiverScope.launch {
+            delay(UNDO_MS)
+            withContext(kotlinx.coroutines.NonCancellable) {
+                list.forEach { store.deleteMessage(it) }
+                withContext(Dispatchers.Main) { done() }
+            }
         }
         notify(if (list.size == 1) tr(R.string.usunieto_wiadomosc) else tr(R.string.usunieto_wiadomosci_1, list.size)) {
             job.cancel()
-            hiddenMessages = hiddenMessages - ids
-            loadMessages(markRead = false)
+            done()
         }
     }
 
+    /** Usunięcia, których czas „Cofnij” przerwało zamknięcie aplikacji. */
+    private fun finishDeletes() {
+        val entries = settings.pendingDelete
+        if (entries.isEmpty()) return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                entries.forEach { e ->
+                    val key = e.substringBefore(':')
+                    val id = key.drop(1).toLongOrNull() ?: return@forEach
+                    // Data chroni przed usunięciem innej wiadomości, która dostała ten sam numer.
+                    store.message(key.startsWith("m"), id)?.takeIf { it.date.toString() == e.substringAfter(':') }?.let(store::deleteMessage)
+                }
+            }
+            settings.pendingDelete = settings.pendingDelete - entries
+            hiddenMessages = hiddenMessages - entries.map { it.substringBefore(':') }.toSet()
+        }
+    }
+
+    /** Czas kolejnej samodzielnej próby wysłania albo pobrania MMS; null, gdy żadna nie jest zaplanowana. */
+    fun retryAt(m: Message): Long? =
+        if (!m.isMms) null else MmsRetry.pending(ctx, if (m.pendingUrl != null) MmsRetry.DOWNLOAD else MmsRetry.SEND, m.id)?.at?.takeIf { it > 0 }
+
     fun isFailedOrStuck(m: Message): Boolean =
-        m.box == Box.FAILED || (m.box == Box.OUTBOX && System.currentTimeMillis() - m.date > 10 * 60_000L)
+        m.box == Box.FAILED || (m.box == Box.OUTBOX && System.currentTimeMillis() - m.date > 10 * 60_000L && retryAt(m) == null)
+
+    // --- Kopia zapasowa ---
+
+    /** Postęp zapisu lub odczytu kopii; null, gdy nic się nie dzieje. */
+    var backupProgress by mutableStateOf<Float?>(null)
+        private set
+
+    fun exportBackup(target: Uri, password: CharArray?, withMms: Boolean) {
+        if (backupProgress != null) return
+        backupProgress = 0f
+        // Zakres procesu: wyjście z ustawień nie przerywa zapisu w połowie.
+        receiverScope.launch {
+            val r = runCatching { Backup.export(ctx, target, password, withMms) { backupProgress = it } }
+            password?.fill(' ')
+            withContext(Dispatchers.Main) {
+                backupProgress = null
+                toast = r.fold({ tr(R.string.zapisano_kopie_sms_mms, it.sms, it.mms) }, { it.message ?: tr(R.string.blad_zapisu) })
+            }
+        }
+    }
+
+    fun importBackup(source: Uri, password: CharArray?, withSettings: Boolean) {
+        if (backupProgress != null) return
+        if (!isDefault) {
+            toast = tr(R.string.ustaw_jako_domyslna_aplikacje_sms)
+            return
+        }
+        backupProgress = 0f
+        receiverScope.launch {
+            val r = runCatching { Backup.import(ctx, source, password, withSettings) { backupProgress = it } }
+            password?.fill(' ')
+            withContext(Dispatchers.Main) {
+                backupProgress = null
+                toast = r.fold(
+                    { tr(R.string.przywrocono_1_z_2_pozostale, it.added, it.total) },
+                    { if (it is BackupLockedException) tr(R.string.kopia_zle_haslo) else it.message ?: tr(R.string.blad_odczytu) },
+                )
+                reload()
+            }
+        }
+    }
 
     // --- Statystyki ---
 
@@ -737,6 +901,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     companion object {
         const val PAGE = 150
+        /** Ile starszych wiadomości wczytać ponad tę z wyszukiwania. */
+        const val FOCUS_CONTEXT = 30
         const val UNDO_MS = 5_000L
         /** Krótkie wyjście z aplikacji (np. po zdjęcie) nie wymaga ponownego odblokowania. */
         const val LOCK_GRACE_MS = 30_000L

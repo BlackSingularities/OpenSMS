@@ -1,5 +1,41 @@
 # Zmiany
 
+## 1.7.0
+
+### Nowe
+
+- **Pełna kopia zapasowa**: jeden plik z SMS-ami, MMS-ami i ich załącznikami, ustawieniami, szablonami, blokadami, przypięciami i archiwum. Można ją zaszyfrować hasłem (AES-256). Starsze kopie JSON nadal da się przywrócić.
+- **Jasny motyw**: ciemny, jasny albo jak w telefonie (Ustawienia → Wygląd).
+- **Nagrywanie głosu**: mikrofon przy pustym polu pisania. Odebrane nagrania odtwarzają się w rozmowie, z paskiem postępu.
+- **Filmy w MMS** są zmniejszane do limitu; gdy film jest za długi, aplikacja podaje, ile sekund się zmieści.
+- **Planowanie MMS**: zaplanujesz też wiadomość ze zdjęciem, filmem lub nagraniem.
+- **Dźwięk wybranej rozmowy**: menu rozmowy → „Dźwięk tej rozmowy”.
+- **Raporty doręczenia MMS**, o ile obsługuje je operator. W grupie „Dostarczono” pojawia się, gdy potwierdzą wszyscy.
+- **Ponawianie MMS** przy braku sieci: po 1, 5, 20 i 60 minutach.
+- **MMS w roamingu** domyślnie nie pobiera się sam, tylko czeka na „Pobierz”. Zmienisz to w ustawieniach wysyłania.
+
+### Poprawione
+
+- **Nowe wiadomości nie oznaczają się same jako przeczytane**, gdy aplikacja jest w tle albo zablokowana, a rozmowa została otwarta. To samo kasowało powiadomienie krótko po pokazaniu i mogło uciąć jego dźwięk.
+- **Bezpieczny kosz**: nowa wiadomość od razu wyciąga rozmowę z kosza, a czyszczenie po 30 dniach pomija rozmowy z nowszymi wiadomościami. Po przeniesieniu danych na inny telefon kosz, archiwum i przypięcia nie wskazują cudzych rozmów.
+- **Zaplanowane wiadomości nie giną**: przy błędzie zostają na liście albo w rozmowie i przychodzi powiadomienie; „Wysłano” pojawia się dopiero po potwierdzeniu wysłania.
+- **Ostrożniejszy filtr spamu**: zwykły link od kuriera, sklepu czy przychodni już nie wystarcza do zatrzymania. O zatrzymanej wiadomości informuje ciche powiadomienie, a „To nie spam” przywraca ją i zapamiętuje nadawcę. Podejrzane wiadomości zostają na liście także przy wyłączonym zapisywaniu.
+- **MMS**: błąd operatora przy pobieraniu nie zapisuje już pustej wiadomości – pobranie można ponowić.
+- **Menu numeru, e-maila i linku** w treści: kopiuj, zadzwoń, napisz SMS, dodaj do kontaktów, otwórz – zamiast natychmiastowego dzwonienia.
+- Cyferki na zakładkach (także Archiwum i Kosz) pokazują tylko rozmowy z nieprzeczytanymi.
+- Numer zapisany bez +48 otwiera istniejącą rozmowę zamiast pustej.
+- **Wyszukiwanie prowadzi do wybranej wiadomości**, także bardzo starej, i nie rozróżnia „ŻABA” od „żaba”.
+- **Kod jednorazowy nie wycieka** na przycisk powiadomienia, gdy podgląd treści jest wyłączony. Na ekranie blokady widać wtedy „Nowa wiadomość” zamiast niczego.
+- **Nieudana odpowiedź z powiadomienia** zawsze daje znać i nie przepada.
+- **Osobne SMS-y do kilku osób** nie otwierają już pustej rozmowy, a błąd nie grozi duplikatami.
+- Wyjście z rozmowy w trakcie wysyłania nie wrzuca z powrotem do niej.
+- Grupowy MMS nie dodaje Twojego numeru do uczestników; w razie potrzeby wpisz go w „Mój numer”.
+- Grupa z numerami spoza kontaktów pokazuje w tytule pełne numery zamiast „+48, +48”.
+- Podpis nie dokleja się do reakcji, więc odbiorca widzi emoji.
+- Usunięta wiadomość nie wraca po szybkim zamknięciu aplikacji.
+- „Oznacz jako nieprzeczytane” działa także wtedy, gdy ostatnia wiadomość jest Twoja.
+- Błąd okna biometrii nie otwiera już zablokowanej aplikacji – zamiast tego pojawia się PIN telefonu.
+
 ## 1.6.2
 
 - **Ikona kopiowania tuż za kodem**: mała ikona stoi w tekście zaraz za kodem, przy górnej krawędzi wiersza, i nie zasłania treści – dalszy tekst zaczyna się za nią.

@@ -69,6 +69,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -84,7 +86,8 @@ fun RoundIcon(
     modifier: Modifier = Modifier,
     active: Boolean = false,
     enabled: Boolean = true,
-    badge: String? = null,
+    /** Kropka „jest coś nowego” – bez liczby, bo cyferki znaczą tylko nieprzeczytane. */
+    dot: Boolean = false,
     size: Dp = 44.dp,
     flat: Boolean = false,
     tint: Color? = null,
@@ -94,7 +97,7 @@ fun RoundIcon(
     val haptic = LocalHapticFeedback.current
     val bg by animateColorAsState(
         when {
-            active -> Color.White
+            active -> Palette.Fg
             flat -> Color.Transparent
             else -> Palette.PanelHigh
         },
@@ -123,15 +126,14 @@ fun RoundIcon(
                     !enabled -> Palette.TextFaint
                     active -> Palette.Ink
                     tint != null -> tint
-                    else -> Color.White
+                    else -> Palette.Fg
                 },
                 modifier = Modifier.size(size * 0.5f),
             )
         }
-        if (badge != null) {
-            // Kotwica w prawym górnym rogu ikony (nie koła), poza pomiarem przycisku.
+        if (dot) {
             Box(Modifier.align(Alignment.Center).size(size * 0.5f)) {
-                CountBadge(badge, ring = bg, modifier = Modifier.align(Alignment.TopEnd))
+                Box(Modifier.align(Alignment.TopEnd).size(8.dp).clip(CircleShape).background(Palette.Accent))
             }
         }
     }
@@ -203,7 +205,7 @@ fun Group(
                 Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(20.dp))
-                    .background(Color.White.copy(alpha = 0.06f))
+                    .background(Palette.Fg.copy(alpha = 0.06f))
                     .padding(vertical = 6.dp),
                 content = content,
             )
@@ -236,7 +238,7 @@ fun SwitchRow(icon: ImageVector, title: String, subtitle: String?, value: Boolea
     ) {
         RowIcon(icon)
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-            Text(title, fontSize = 15.sp, color = if (enabled) Color.White else Palette.TextFaint)
+            Text(title, fontSize = 15.sp, color = if (enabled) Palette.Fg else Palette.TextFaint)
             if (subtitle != null) Text(subtitle, fontSize = 12.sp, color = Palette.TextDim, lineHeight = 16.sp, modifier = Modifier.padding(top = 1.dp))
         }
         Switch(
@@ -265,7 +267,7 @@ fun <T> CompactChoice(
         Row(verticalAlignment = Alignment.CenterVertically) {
             RowIcon(rowIcon)
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                Text(title, fontSize = 15.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(title, fontSize = 15.sp, color = Palette.Fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 // Wybrana wartość jest widoczna w przełączniku obok – pod tytułem tylko ewentualna podpowiedź.
                 if (hint != null) Text(
                     hint,
@@ -283,12 +285,12 @@ fun <T> CompactChoice(
                 .fillMaxWidth()
                 .padding(start = 44.dp, top = 10.dp)
                 .clip(RoundedCornerShape(50))
-                .background(Color.White.copy(alpha = 0.06f))
+                .background(Palette.Fg.copy(alpha = 0.06f))
                 .padding(2.dp),
         ) {
             options.forEach { o ->
                 val sel = o == selected
-                val bg by animateColorAsState(if (sel) Color.White else Color.Transparent, label = "segment")
+                val bg by animateColorAsState(if (sel) Palette.Fg else Color.Transparent, label = "segment")
                 Box(
                     Modifier
                         .weight(1f)
@@ -339,7 +341,7 @@ fun ActionRow(
                 color = when {
                     !enabled -> Palette.TextFaint
                     danger -> Palette.Record
-                    else -> Color.White
+                    else -> Palette.Fg
                 },
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -356,7 +358,7 @@ fun InfoRow(icon: ImageVector, title: String, value: String) {
         RowIcon(icon)
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             Text(title, fontSize = 11.sp, color = Palette.TextDim)
-            Text(value.ifBlank { "—" }, fontSize = 14.sp, color = Color.White)
+            Text(value.ifBlank { "—" }, fontSize = 14.sp, color = Palette.Fg)
         }
     }
 }
@@ -373,16 +375,16 @@ fun PillButton(
     onClick: () -> Unit,
 ) {
     val bg = when {
-        !enabled -> Color.White.copy(alpha = 0.08f)
+        !enabled -> Palette.Fg.copy(alpha = 0.08f)
         danger -> Palette.Record
         primary -> Palette.Accent
-        else -> Color.White.copy(alpha = 0.1f)
+        else -> Palette.Fg.copy(alpha = 0.1f)
     }
     val fg = when {
         !enabled -> Palette.TextFaint
         danger -> Color.White
         primary -> Palette.Ink
-        else -> Color.White
+        else -> Palette.Fg
     }
     Row(
         modifier
@@ -420,7 +422,7 @@ fun DarkDialog(
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Palette.Fg)
             Column(
                 Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -492,6 +494,7 @@ fun DarkField(
     modifier: Modifier = Modifier,
     singleLine: Boolean = true,
     number: Boolean = false,
+    password: Boolean = false,
     minLines: Int = 1,
 ) {
     OutlinedTextField(
@@ -500,17 +503,18 @@ fun DarkField(
         label = { Text(label) },
         singleLine = singleLine,
         minLines = if (singleLine) 1 else minLines,
-        keyboardOptions = KeyboardOptions(keyboardType = if (number) KeyboardType.Phone else KeyboardType.Text),
+        keyboardOptions = if (password) KeyboardOptions(keyboardType = KeyboardType.Password) else KeyboardOptions(keyboardType = if (number) KeyboardType.Phone else KeyboardType.Text),
+        visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
         colors = OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = Color.White,
-            unfocusedBorderColor = Color.White.copy(alpha = 0.25f),
-            focusedLabelColor = Color.White,
+            focusedBorderColor = Palette.Fg,
+            unfocusedBorderColor = Palette.Fg.copy(alpha = 0.25f),
+            focusedLabelColor = Palette.Fg,
             unfocusedLabelColor = Palette.TextDim,
-            cursorColor = Color.White,
-            focusedTextColor = Color.White,
-            unfocusedTextColor = Color.White,
+            cursorColor = Palette.Fg,
+            focusedTextColor = Palette.Fg,
+            unfocusedTextColor = Palette.Fg,
         ),
     )
 }
@@ -518,8 +522,8 @@ fun DarkField(
 /** Zakładka-chip (filtry listy rozmów); licznik to plakietka w kolorze akcentu na rogu ikony, nie zmienia rozmiaru chipa. */
 @Composable
 fun TabChip(icon: ImageVector?, label: String, selected: Boolean, modifier: Modifier = Modifier, count: Int = 0, onClick: () -> Unit) {
-    val bg by animateColorAsState(if (selected) Color.White else Palette.PanelHigh, tween(160), label = "tabBg")
-    val fg = if (selected) Palette.Ink else Color.White
+    val bg by animateColorAsState(if (selected) Palette.Fg else Palette.PanelHigh, tween(160), label = "tabBg")
+    val fg = if (selected) Palette.Ink else Palette.Fg
     val badge = if (count > 0) (if (count > 99) "99+" else count.toString()) else null
     // Plakietka leży nad pigułką, poza jej przycięciem – inaczej obwódka cyferek była ucinana na krawędzi.
     Box(modifier) {
@@ -565,16 +569,16 @@ fun Avatar(
         Modifier
             .size(size)
             .clip(CircleShape)
-            .background(if (selected) Color.White else color),
+            .background(if (selected) Palette.Fg else color),
         contentAlignment = Alignment.Center,
     ) {
         when {
             selected -> Icon(Icons.Rounded.Check, null, tint = Palette.Ink, modifier = Modifier.size(size * 0.5f))
             bitmap != null -> Image(bitmap.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.size(size))
-            group -> Icon(Icons.Rounded.Groups, null, tint = Color.White, modifier = Modifier.size(size * 0.5f))
+            group -> Icon(Icons.Rounded.Groups, null, tint = if (colored) Color.White else Palette.Fg, modifier = Modifier.size(size * 0.5f))
             else -> {
                 val initials = initials(name)
-                Text(initials, color = Color.White, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.36f).sp)
+                Text(initials, color = if (colored) Color.White else Palette.Fg, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.36f).sp)
             }
         }
     }
@@ -594,10 +598,10 @@ private fun initials(name: String): String {
 fun EmptyState(icon: ImageVector, title: String, text: String, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(72.dp).clip(CircleShape).background(Palette.PanelHigh), contentAlignment = Alignment.Center) {
-            Icon(icon, null, tint = Color.White, modifier = Modifier.size(34.dp))
+            Icon(icon, null, tint = Palette.Fg, modifier = Modifier.size(34.dp))
         }
         Spacer(Modifier.height(14.dp))
-        Text(title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        Text(title, color = Palette.Fg, fontSize = 17.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(4.dp))
         Text(text, color = Palette.TextDim, fontSize = 13.sp, lineHeight = 18.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
     }

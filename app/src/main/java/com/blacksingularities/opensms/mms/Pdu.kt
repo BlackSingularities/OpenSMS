@@ -40,6 +40,7 @@ object Pdu {
     private const val H_SUBJECT = 0x96
     private const val H_TO = 0x97
     private const val H_TRANSACTION_ID = 0x98
+    private const val H_RETRIEVE_STATUS = 0x99
 
     // Nagłówki części multipart.
     private const val P_CONTENT_LOCATION = 0x8E
@@ -96,7 +97,15 @@ object Pdu {
         val responseStatus: Int,
         val contentType: String?,
         val parts: List<Part>,
-    )
+        val retrieveStatus: Int = 0,
+    ) {
+        /**
+         * Pobrana wiadomość z treścią. Centrum MMS potrafi odpowiedzieć tym samym typem PDU, ale z kodem
+         * błędu (wygasła, chwilowa awaria) i bez treści – takiej odpowiedzi nie wolno wziąć za wiadomość.
+         */
+        val isRetrieved: Boolean
+            get() = messageType == RETRIEVE_CONF && (retrieveStatus == 0 || retrieveStatus == 0x80) && contentType != null
+    }
 
     // ---------------------------------------------------------------- Kodowanie
 
@@ -251,6 +260,7 @@ object Pdu {
         var size = 0L
         var expiry = 0L
         var status = 0
+        var retrieveStatus = 0
         var contentType: String? = null
         var parts: List<Part> = emptyList()
 
@@ -281,6 +291,7 @@ object Pdu {
                 H_CONTENT_LOCATION -> location = r.text()
                 H_MESSAGE_SIZE -> size = r.longInteger()
                 H_RESPONSE_STATUS, H_STATUS -> status = r.u8()
+                H_RETRIEVE_STATUS -> retrieveStatus = r.u8()
                 H_EXPIRY -> {
                     val len = r.valueLength()
                     val end = r.pos + len
@@ -302,7 +313,7 @@ object Pdu {
                 else -> r.skipValue()
             }
         }
-        return Parsed(type, tid, from, to, cc, subject, date, mid, location, size, expiry, status, contentType, parts)
+        return Parsed(type, tid, from, to, cc, subject, date, mid, location, size, expiry, status, contentType, parts, retrieveStatus)
     }
 
     /** „+48600100200/TYPE=PLMN” → „+48600100200”. */

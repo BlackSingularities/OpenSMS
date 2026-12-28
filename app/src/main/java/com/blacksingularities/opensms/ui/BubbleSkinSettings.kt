@@ -71,7 +71,7 @@ fun BubbleSkinPicker(s: Settings) {
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
         Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             RowIcon(Icons.Rounded.ChatBubble)
-            Text(tr(R.string.styl_dymkow), fontSize = 15.sp, color = Color.White, modifier = Modifier.padding(horizontal = 12.dp))
+            Text(tr(R.string.styl_dymkow), fontSize = 15.sp, color = Palette.Fg, modifier = Modifier.padding(horizontal = 12.dp))
         }
         Row(
             Modifier.fillMaxWidth().horizontalScroll(scroll).padding(start = 14.dp, end = 14.dp, top = 10.dp),
@@ -84,8 +84,8 @@ fun BubbleSkinPicker(s: Settings) {
                     Modifier
                         .width(104.dp)
                         .clip(RoundedCornerShape(16.dp))
-                        .background(if (sel) Color.White.copy(alpha = 0.10f) else Color.Transparent)
-                        .border(if (sel) 2.dp else 1.dp, if (sel) Color.White else Palette.Hairline, RoundedCornerShape(16.dp))
+                        .background(if (sel) Palette.Fg.copy(alpha = 0.10f) else Color.Transparent)
+                        .border(if (sel) 2.dp else 1.dp, if (sel) Palette.Fg else Palette.Hairline, RoundedCornerShape(16.dp))
                         .clickable { selectSkin(s, skin) }
                         .padding(8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -101,7 +101,7 @@ fun BubbleSkinPicker(s: Settings) {
                         skin.label,
                         fontSize = 12.sp,
                         fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                        color = if (sel) Color.White else Palette.TextDim,
+                        color = if (sel) Palette.Fg else Palette.TextDim,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = 6.dp),
@@ -173,11 +173,11 @@ private fun ColorRow(icon: ImageVector, title: String, value: Int, allowNone: Bo
             verticalAlignment = Alignment.CenterVertically,
         ) {
             RowIcon(icon)
-            Text(title, fontSize = 15.sp, color = Color.White, modifier = Modifier.weight(1f).padding(horizontal = 12.dp))
+            Text(title, fontSize = 15.sp, color = Palette.Fg, modifier = Modifier.weight(1f).padding(horizontal = 12.dp))
             Box(
                 Modifier.size(26.dp).clip(CircleShape)
                     .background(if (value == 0) Color.Transparent else Color(value))
-                    .border(1.dp, Color.White.copy(alpha = 0.4f), CircleShape),
+                    .border(1.dp, Palette.Fg.copy(alpha = 0.4f), CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 if (value == 0) Icon(Icons.Rounded.Block, null, tint = Palette.TextDim, modifier = Modifier.size(16.dp))
@@ -208,7 +208,7 @@ private fun Swatch(color: Int?, selected: Boolean, onClick: () -> Unit) {
         Modifier
             .size(34.dp)
             .clip(CircleShape)
-            .border(2.dp, if (selected) Color.White else Color.Transparent, CircleShape)
+            .border(2.dp, if (selected) Palette.Fg else Color.Transparent, CircleShape)
             .clickable(onClick = onClick)
             .padding(4.dp)
             .clip(CircleShape)
@@ -255,7 +255,7 @@ private fun HsvSlider(label: String, value: Float, range: ClosedFloatingPointRan
                 valueRange = range,
                 modifier = Modifier.height(34.dp),
                 colors = SliderDefaults.colors(
-                    thumbColor = Color.White,
+                    thumbColor = Palette.Fg,
                     activeTrackColor = Color.Transparent,
                     inactiveTrackColor = Color.Transparent,
                 ),

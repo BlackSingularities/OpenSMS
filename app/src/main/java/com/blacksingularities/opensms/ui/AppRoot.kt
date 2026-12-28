@@ -50,7 +50,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -119,10 +118,10 @@ private fun LockScreen(onUnlock: () -> Unit) {
         verticalArrangement = Arrangement.Center,
     ) {
         Box(Modifier.size(88.dp).clip(CircleShape).background(Palette.PanelHigh), contentAlignment = Alignment.Center) {
-            Icon(Icons.Rounded.Lock, null, tint = Color.White, modifier = Modifier.size(40.dp))
+            Icon(Icons.Rounded.Lock, null, tint = Palette.Fg, modifier = Modifier.size(40.dp))
         }
         Spacer(Modifier.height(20.dp))
-        Text(tr(R.string.opensms_zablokowany), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+        Text(tr(R.string.opensms_zablokowany), color = Palette.Fg, fontSize = 20.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
         Text(
             tr(R.string.odblokuj_opis),
             color = Palette.TextDim,
@@ -152,7 +151,7 @@ private fun Toast(vm: AppViewModel) {
                     .padding(horizontal = 24.dp)
                     .widthIn(max = 480.dp)
                     .clip(RoundedCornerShape(50))
-                    .background(Color.White)
+                    .background(Palette.Fg)
                     .padding(start = 18.dp, end = if (undo != null) 6.dp else 18.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -167,7 +166,7 @@ private fun Toast(vm: AppViewModel) {
                 if (undo != null) {
                     Text(
                         tr(R.string.cofnij),
-                        color = Color.White,
+                        color = Palette.Fg,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier
@@ -195,11 +194,11 @@ private fun Onboarding(onRequestDefault: () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Spacer(Modifier.height(32.dp))
-        Box(Modifier.size(96.dp).clip(RoundedCornerShape(28.dp)).background(Color.White), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(96.dp).clip(RoundedCornerShape(28.dp)).background(Palette.Fg), contentAlignment = Alignment.Center) {
             Icon(Icons.Rounded.Sms, null, tint = Palette.Ink, modifier = Modifier.size(52.dp))
         }
         Spacer(Modifier.height(18.dp))
-        Text("OpenSMS", fontSize = 34.sp, fontWeight = FontWeight.Black, color = Color.White)
+        Text("OpenSMS", fontSize = 34.sp, fontWeight = FontWeight.Black, color = Palette.Fg)
         Text(tr(R.string.wiadomosci_sms_i_mms_szybko), fontSize = 14.sp, color = Palette.TextDim, textAlign = TextAlign.Center)
         Spacer(Modifier.height(28.dp))
         Column(Modifier.widthIn(max = 480.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -230,11 +229,11 @@ private fun Feature(icon: ImageVector, title: String, text: String) {
         Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Palette.PanelHigh).padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(40.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.1f)), contentAlignment = Alignment.Center) {
-            Icon(icon, null, tint = Color.White, modifier = Modifier.size(22.dp))
+        Box(Modifier.size(40.dp).clip(CircleShape).background(Palette.Fg.copy(alpha = 0.1f)), contentAlignment = Alignment.Center) {
+            Icon(icon, null, tint = Palette.Fg, modifier = Modifier.size(22.dp))
         }
         Column(Modifier.padding(start = 14.dp)) {
-            Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text(title, color = Palette.Fg, fontSize = 15.sp, fontWeight = FontWeight.Bold)
             Text(text, color = Palette.TextDim, fontSize = 12.sp, lineHeight = 16.sp)
         }
     }

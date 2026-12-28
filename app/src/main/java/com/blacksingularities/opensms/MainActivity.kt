@@ -11,6 +11,7 @@ import com.blacksingularities.opensms.data.MessageStore
 import com.blacksingularities.opensms.notify.ConversationShortcuts
 import android.app.role.RoleManager
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -20,12 +21,15 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.runtime.LaunchedEffect
 import com.blacksingularities.opensms.mms.MmsSender
 import com.blacksingularities.opensms.notify.Notifier
 import com.blacksingularities.opensms.ui.AppRoot
 import com.blacksingularities.opensms.ui.AppViewModel
 import com.blacksingularities.opensms.ui.Screen
+import com.blacksingularities.opensms.ui.SettingsPage
 import com.blacksingularities.opensms.ui.theme.OpenSmsTheme
+import com.blacksingularities.opensms.ui.theme.Palette
 import com.blacksingularities.opensms.update.UpdateManager
 
 class MainActivity : ComponentActivity() {
@@ -42,14 +46,20 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
         Feedback.install(this, "opensms")
         UpdateManager.clearUpdatedNotification(this)
         setContent {
             OpenSmsTheme {
+                // Podgląd zdjęcia jest zawsze czarny, więc ikony paska systemu muszą być na nim jasne.
+                val lightBars = Palette.light && vm.screen !is Screen.Media
+                LaunchedEffect(lightBars) {
+                    val bars = if (lightBars) SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT) else SystemBarStyle.dark(Color.TRANSPARENT)
+                    enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
+                }
                 CrashReportPrompt()
                 AppRoot(
                     vm = vm,
@@ -86,12 +96,25 @@ class MainActivity : ComponentActivity() {
         vm.onForeground(true)
     }
 
+    /** Ekran PIN-u/wzoru systemu – gdy okno biometrii nie może się pokazać. */
+    private val credentialRequest = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (it.resultCode == RESULT_OK) vm.unlocked()
+    }
+
+    private fun askCredential() {
+        val km = getSystemService(KeyguardManager::class.java)
+        @Suppress("DEPRECATION")
+        val intent = km?.createConfirmDeviceCredentialIntent(getString(R.string.odblokuj_opensms), getString(R.string.odblokuj_opis))
+        // Bez uwierzytelnienia aplikacja zostaje zablokowana – można spróbować ponownie przyciskiem.
+        runCatching { credentialRequest.launch(intent!!) }.onFailure { vm.toast = tr(R.string.nie_mozna_odblokowac) }
+    }
+
     /** Odcisk palca, twarz albo PIN/wzór ekranu blokady – to, co użytkownik ma ustawione w systemie. */
     private fun unlock() {
         val km = getSystemService(KeyguardManager::class.java)
         if (km == null || !km.isDeviceSecure) {
             // Bez blokady ekranu nie ma czym się uwierzytelnić – nie zamykamy użytkownika na zewnątrz.
-            vm.locked = false
+            vm.unlocked()
             return
         }
         val builder = BiometricPrompt.Builder(this)
@@ -112,11 +135,22 @@ class MainActivity : ComponentActivity() {
                 mainExecutor,
                 object : BiometricPrompt.AuthenticationCallback() {
                     override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) {
-                        vm.locked = false
+                        vm.unlocked()
+                    }
+
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
+                        when (errorCode) {
+                            BiometricPrompt.BIOMETRIC_ERROR_HW_UNAVAILABLE,
+                            BiometricPrompt.BIOMETRIC_ERROR_HW_NOT_PRESENT,
+                            BiometricPrompt.BIOMETRIC_ERROR_NO_BIOMETRICS,
+                            BiometricPrompt.BIOMETRIC_ERROR_UNABLE_TO_PROCESS,
+                            BiometricPrompt.BIOMETRIC_ERROR_VENDOR,
+                            -> askCredential()
+                        }
                     }
                 },
             )
-        }.onFailure { vm.locked = false }
+        }.onFailure { askCredential() }
     }
 
     override fun onPause() {
@@ -159,6 +193,11 @@ class MainActivity : ComponentActivity() {
         if (threadId >= 0) {
             vm.home()
             vm.openThread(threadId)
+            return
+        }
+        if (intent.getBooleanExtra(Notifier.EXTRA_BLOCKED_LOG, false)) {
+            vm.home()
+            vm.push(Screen.SettingsScreen(SettingsPage.BLOCKED_LOG))
             return
         }
         when (intent.action) {

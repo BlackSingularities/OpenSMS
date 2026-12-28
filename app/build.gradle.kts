@@ -107,6 +107,10 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.4")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
+    // Zmniejszanie filmów do limitu MMS (sprzętowe przekodowanie).
+    implementation("androidx.media3:media3-transformer:1.8.0")
+    implementation("androidx.media3:media3-effect:1.8.0")
+    implementation("androidx.media3:media3-common:1.8.0")
 
     implementation(composeBom)
     implementation("androidx.compose.ui:ui")

@@ -55,7 +55,7 @@ data class BubbleColors(
     val mono: Boolean = false,
 ) {
     /**
-     * Jasne tło dymka (po nałożeniu na czarne tło rozmowy) – wyróżnienia muszą być ciemne.
+     * Jasne tło dymka (po nałożeniu na tło rozmowy) – wyróżnienia muszą być ciemne.
      * Liczone z tła, nie z koloru tekstu: szary tekst (np. „Bez dymków”) bywa ciemniejszy
      * niż połowa skali, a mimo to leży na czerni.
      */
@@ -75,49 +75,53 @@ private fun mid(a: Long, b: Long) = lerp(Color(a), Color(b), 0.5f)
 @Immutable
 data class CustomBubble(val out: Int, val out2: Int, val inc: Int, val outline: Boolean, val tail: Boolean)
 
+/** Odebrany dymek skina: ciemny albo – w jasnym motywie – jasny. */
+private fun incoming(bg: Long, text: Long, lightBg: Long, lightText: Long) =
+    if (Palette.light) BubbleColors(Color(lightBg), Color(lightText)) else BubbleColors(Color(bg), Color(text))
+
 fun skinPalette(skin: BubbleSkin, tint: BubbleTint, custom: CustomBubble): SkinPalette = when (skin) {
     BubbleSkin.CLASSIC -> SkinPalette(
         when (tint) {
             BubbleTint.WHITE -> BubbleColors(Palette.BubbleOut, Palette.Ink)
-            BubbleTint.SILVER -> BubbleColors(Color(0xFFCFCFCF), Palette.Ink)
+            BubbleTint.SILVER -> BubbleColors(Color(0xFFCFCFCF), Color.Black)
             BubbleTint.GRAPHITE -> BubbleColors(Color(0xFF3A3A3A), Color.White)
-            BubbleTint.OUTLINE -> BubbleColors(Color.Transparent, Color.White, outline = Color(0x59FFFFFF))
+            BubbleTint.OUTLINE -> BubbleColors(Color.Transparent, Palette.Fg, outline = Palette.Fg.copy(alpha = 0.35f))
         },
-        BubbleColors(Palette.BubbleIn, Color.White),
+        BubbleColors(Palette.BubbleIn, Palette.Fg),
     )
-    BubbleSkin.IOS -> SkinPalette(BubbleColors(Color(0xFF0A84FF), Color.White), BubbleColors(Color(0xFF26252A), Color.White))
-    BubbleSkin.IOS_SMS -> SkinPalette(BubbleColors(Color(0xFF30D158), Color.White), BubbleColors(Color(0xFF26252A), Color.White))
-    BubbleSkin.MATERIAL -> SkinPalette(BubbleColors(Color(0xFFA8C7FA), Color(0xFF062E6F)), BubbleColors(Color(0xFF2B2930), Color(0xFFE6E0E9)))
+    BubbleSkin.IOS -> SkinPalette(BubbleColors(Color(0xFF0A84FF), Color.White), incoming(0xFF26252A, 0xFFFFFFFF, 0xFFE9E9EB, 0xFF000000))
+    BubbleSkin.IOS_SMS -> SkinPalette(BubbleColors(Color(0xFF30D158), Color.White), incoming(0xFF26252A, 0xFFFFFFFF, 0xFFE9E9EB, 0xFF000000))
+    BubbleSkin.MATERIAL -> SkinPalette(BubbleColors(Color(0xFFA8C7FA), Color(0xFF062E6F)), incoming(0xFF2B2930, 0xFFE6E0E9, 0xFFECE6F0, 0xFF1D1B20))
     BubbleSkin.OCEAN -> SkinPalette(
         BubbleColors(mid(0xFF0061FF, 0xFF00B4D8), Color.White, brush = grad(0xFF0061FF, 0xFF00B4D8)),
-        BubbleColors(Color(0xFF132331), Color(0xFFDDF3FF)),
+        incoming(0xFF132331, 0xFFDDF3FF, 0xFFE1F1FB, 0xFF0B2A3A),
     )
     BubbleSkin.SUNSET -> SkinPalette(
         BubbleColors(mid(0xFFFF7A3D, 0xFFDD2476), Color.White, brush = grad(0xFFFF7A3D, 0xFFDD2476)),
-        BubbleColors(Color(0xFF2A1A20), Color(0xFFFFE4E1)),
+        incoming(0xFF2A1A20, 0xFFFFE4E1, 0xFFFFECE6, 0xFF3A1A1A),
     )
     BubbleSkin.AURORA -> SkinPalette(
         BubbleColors(mid(0xFF7F00FF, 0xFF00A6C9), Color.White, brush = grad(0xFF7F00FF, 0xFF00A6C9)),
-        BubbleColors(Color(0xFF1C1730), Color(0xFFEDE7FF)),
+        incoming(0xFF1C1730, 0xFFEDE7FF, 0xFFEEE8FF, 0xFF241A40),
     )
     BubbleSkin.NEON -> SkinPalette(
         BubbleColors(Color(0xFF1A0420), Color(0xFFFFD1EC), outline = Color(0xFFFF2E97), outlineWidth = 1.5.dp),
         BubbleColors(Color(0xFF021320), Color(0xFFCFFAFF), outline = Color(0xFF00E5FF), outlineWidth = 1.5.dp),
     )
     BubbleSkin.GLASS -> SkinPalette(
-        BubbleColors(Color.White.copy(alpha = 0.17f), Color.White, outline = Color.White.copy(alpha = 0.30f)),
-        BubbleColors(Color.White.copy(alpha = 0.07f), Color.White, outline = Color.White.copy(alpha = 0.14f)),
+        BubbleColors(Palette.Fg.copy(alpha = 0.17f), Palette.Fg, outline = Palette.Fg.copy(alpha = 0.30f)),
+        BubbleColors(Palette.Fg.copy(alpha = 0.07f), Palette.Fg, outline = Palette.Fg.copy(alpha = 0.14f)),
     )
-    BubbleSkin.PAPER -> SkinPalette(BubbleColors(Color(0xFFF3E9D2), Color(0xFF2B2118)), BubbleColors(Color(0xFF3A332B), Color(0xFFF3E9D2)))
+    BubbleSkin.PAPER -> SkinPalette(BubbleColors(Color(0xFFF3E9D2), Color(0xFF2B2118)), incoming(0xFF3A332B, 0xFFF3E9D2, 0xFFE3D6BA, 0xFF2B2118))
     BubbleSkin.TERMINAL -> SkinPalette(
         BubbleColors(Color(0xFF071A0C), Color(0xFF39FF6A), outline = Color(0xFF1F8F3D), mono = true),
         BubbleColors(Color(0xFF0B0B0B), Color(0xFFB7FFC8), outline = Color(0xFF2A3A2E), mono = true),
     )
     BubbleSkin.COMIC -> SkinPalette(
-        BubbleColors(Color(0xFFFFE14D), Color(0xFF111111), outline = Color.White, outlineWidth = 2.dp),
-        BubbleColors(Color.White, Color(0xFF111111), outline = Color(0xFFFFE14D), outlineWidth = 2.dp),
+        BubbleColors(Color(0xFFFFE14D), Color(0xFF111111), outline = Palette.Fg, outlineWidth = 2.dp),
+        BubbleColors(Color.White, Color(0xFF111111), outline = if (Palette.light) Palette.Fg else Color(0xFFFFE14D), outlineWidth = 2.dp),
     )
-    BubbleSkin.MINIMAL -> SkinPalette(BubbleColors(Color.Transparent, Color.White), BubbleColors(Color.Transparent, Color(0xFFB8B8B8)))
+    BubbleSkin.MINIMAL -> SkinPalette(BubbleColors(Color.Transparent, Palette.Fg), BubbleColors(Color.Transparent, if (Palette.light) Color(0xFF555555) else Color(0xFFB8B8B8)))
     BubbleSkin.CUSTOM -> {
         val o = Color(custom.out)
         val o2 = if (custom.out2 != 0) Color(custom.out2) else null
@@ -138,7 +142,7 @@ fun skinPalette(skin: BubbleSkin, tint: BubbleTint, custom: CustomBubble): SkinP
 /** Kolory ARGB skina do przeniesienia w „Własny”: własne, drugi kolor (0 – brak), odebrane. */
 fun skinSeed(skin: BubbleSkin, tint: BubbleTint): Triple<Int, Int, Int> {
     fun Color.argb() = android.graphics.Color.argb((alpha * 255).toInt(), (red * 255).toInt(), (green * 255).toInt(), (blue * 255).toInt())
-    fun solid(c: Color) = if (c.alpha < 0.5f) lerp(Color.Black, c.copy(alpha = 1f), c.alpha.coerceAtLeast(0.15f)) else c
+    fun solid(c: Color) = if (c.alpha < 0.5f) lerp(Palette.Ink, c.copy(alpha = 1f), c.alpha.coerceAtLeast(0.15f)) else c
     val p = skinPalette(skin, tint, CustomBubble(0, 0, 0, false, true))
     val (a, b) = when (skin) {
         BubbleSkin.OCEAN -> 0xFF0061FF.toInt() to 0xFF00B4D8.toInt()
@@ -245,7 +249,7 @@ data class MessageStyle(
     }
 
     fun colors(out: Boolean, failed: Boolean = false): BubbleColors = when {
-        failed -> BubbleColors(Palette.Record.copy(alpha = 0.18f), Color.White)
+        failed -> BubbleColors(Palette.Record.copy(alpha = 0.18f), Palette.Fg)
         out -> palette.out
         else -> palette.inc
     }

@@ -5,6 +5,10 @@ import com.blacksingularities.opensms.tr
 
 import com.blacksingularities.opensms.ui.components.SwitchRow
 import androidx.compose.material.icons.rounded.NotificationsActive
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.net.Uri
@@ -39,7 +43,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContactPage
 import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
@@ -157,6 +163,29 @@ fun Composer(vm: AppViewModel, s: Screen.Thread) {
         }
     }
 
+    // Nagrywanie głosu: mikrofon zastępuje przycisk wysyłania, dopóki pole jest puste.
+    val recorder = remember { VoiceRecorder(context.applicationContext) }
+    fun finishRecording() {
+        if (recorder.startedAt == null) return
+        val a = recorder.finish()
+        if (a != null) attachments = attachments + a else vm.toast = tr(R.string.nagranie_za_krotkie)
+    }
+    fun startRecording() {
+        AudioPlayer.stop()
+        runCatching { recorder.start(vm.settings.mmsLimit.bytes - 16 * 1024) { finishRecording(); vm.toast = tr(R.string.nagranie_osiagnelo_limit) } }
+            .onFailure { vm.toast = tr(R.string.nie_mozna_nagrywac) }
+    }
+    val askMicrophone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) startRecording() else vm.toast = tr(R.string.brak_dostepu_do_mikrofonu)
+    }
+    fun record() {
+        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) startRecording()
+        else askMicrophone.launch(Manifest.permission.RECORD_AUDIO)
+    }
+    DisposableEffect(s.threadId) { onDispose { recorder.cancel() } }
+    // W tle system wycisza mikrofon – to, co już nagrane, zostaje jako załącznik.
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { finishRecording() }
+
     Column(Modifier.fillMaxWidth().background(Palette.Ink).padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 8.dp)) {
         AnimatedVisibility(visible = attachments.isNotEmpty()) {
             Row(
@@ -180,17 +209,20 @@ fun Composer(vm: AppViewModel, s: Screen.Thread) {
                     .padding(horizontal = 10.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Rounded.SimCard, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                Icon(Icons.Rounded.SimCard, null, tint = Palette.Fg, modifier = Modifier.size(14.dp))
                 Spacer(Modifier.width(5.dp))
-                Text("SIM ${sim.slot + 1} · ${sim.name}", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text("SIM ${sim.slot + 1} · ${sim.name}", color = Palette.Fg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
         }
-        Row(verticalAlignment = Alignment.Bottom) {
+        val recordingSince = recorder.startedAt
+        if (recordingSince != null) {
+            RecordingBar(recordingSince, onCancel = { recorder.cancel() }, onDone = { finishRecording() })
+        } else Row(verticalAlignment = Alignment.Bottom) {
             Box(
                 Modifier.size(44.dp).clip(CircleShape).background(Palette.PanelHigh).clickable { attachMenu = true },
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Rounded.Add, tr(R.string.dodaj), tint = Color.White)
+                Icon(Icons.Rounded.Add, tr(R.string.dodaj), tint = Palette.Fg)
             }
             Spacer(Modifier.width(8.dp))
             Column(
@@ -201,7 +233,7 @@ fun Composer(vm: AppViewModel, s: Screen.Thread) {
                     .padding(horizontal = 16.dp, vertical = 11.dp),
             ) {
                 // Podpowiedź ma ten sam krój i wysokość linii co wpisywany tekst, więc nic nie skacze przy pierwszej literze.
-                val fieldStyle = TextStyle(color = Color.White, fontSize = (16 * vm.settings.textSize.scale).sp, lineHeight = (21 * vm.settings.textSize.scale).sp)
+                val fieldStyle = TextStyle(color = Palette.Fg, fontSize = (16 * vm.settings.textSize.scale).sp, lineHeight = (21 * vm.settings.textSize.scale).sp)
                 Box(contentAlignment = Alignment.CenterStart) {
                     if (text.isEmpty()) {
                         Text(
@@ -215,7 +247,7 @@ fun Composer(vm: AppViewModel, s: Screen.Thread) {
                         value = value,
                         onValueChange = { value = it },
                         textStyle = fieldStyle,
-                        cursorBrush = SolidColor(Color.White),
+                        cursorBrush = SolidColor(Palette.Fg),
                         keyboardOptions = KeyboardOptions(
                             capitalization = KeyboardCapitalization.Sentences,
                             imeAction = if (vm.settings.enterSends) ImeAction.Send else ImeAction.Default,
@@ -229,23 +261,29 @@ fun Composer(vm: AppViewModel, s: Screen.Thread) {
                 Counter(vm, text, attachments, s.addresses.size)
             }
             Spacer(Modifier.width(8.dp))
-            Box(
+            val canRecord = text.isEmpty() && attachments.isEmpty() && vm.busy == null && s.addresses.isNotEmpty()
+            if (canRecord) Box(
+                Modifier.size(44.dp).clip(CircleShape).background(Palette.PanelHigh).clickable { record() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Rounded.Mic, tr(R.string.nagraj_glos), tint = Palette.Fg, modifier = Modifier.size(22.dp))
+            } else Box(
                 Modifier
                     .size(44.dp)
                     .clip(CircleShape)
-                    .background(if (sendable) Color.White else Palette.PanelHigh)
+                    .background(if (sendable) Palette.Fg else Palette.PanelHigh)
                     .combinedClickable(
                         enabled = sendable,
                         onClick = { send() },
                         onLongClick = {
                             if (vm.settings.haptics) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            if (attachments.isEmpty()) scheduleMenu = true else vm.toast = tr(R.string.planowac_mozna_tylko_sms_bez)
+                            scheduleMenu = true
                         },
                     ),
                 contentAlignment = Alignment.Center,
             ) {
                 if (vm.busy != null) {
-                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+                    CircularProgressIndicator(color = Palette.Fg, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
                 } else {
                     Icon(Icons.AutoMirrored.Rounded.Send, tr(R.string.wyslij_przytrzymaj_aby_zaplanowac), tint = if (sendable) Palette.Ink else Palette.TextFaint, modifier = Modifier.size(22.dp))
                 }
@@ -263,6 +301,10 @@ fun Composer(vm: AppViewModel, s: Screen.Thread) {
                 attachMenu = false
                 pickFile.launch(arrayOf("audio/*", "video/*", "image/*", "text/*", "*/*"))
             }
+            ActionRow(Icons.Rounded.Mic, tr(R.string.nagraj_glos), tr(R.string.nagraj_glos_opis)) {
+                attachMenu = false
+                record()
+            }
             ActionRow(Icons.Rounded.ContactPage, tr(R.string.wizytowka_kontaktu), tr(R.string.wyslij_kontakt_jako_plik_vcard)) {
                 attachMenu = false
                 pickContact.launch(null)
@@ -273,7 +315,7 @@ fun Composer(vm: AppViewModel, s: Screen.Thread) {
             }
             ActionRow(Icons.Rounded.Schedule, tr(R.string.zaplanuj_wyslanie), tr(R.string.albo_przytrzymaj_przycisk_wysylania)) {
                 attachMenu = false
-                if (text.isBlank()) vm.toast = tr(R.string.najpierw_wpisz_tresc_wiadomosci) else scheduleMenu = true
+                if (text.isBlank() && attachments.isEmpty()) vm.toast = tr(R.string.najpierw_wpisz_tresc_wiadomosci) else scheduleMenu = true
             }
         }
     }
@@ -298,8 +340,14 @@ fun Composer(vm: AppViewModel, s: Screen.Thread) {
         ScheduleSheet(vm, onDismiss = { scheduleMenu = false }) { time, confirm ->
             scheduleMenu = false
             val scheduledText = text
+            val scheduledAttachments = attachments
             clearField()
-            vm.schedule(s, scheduledText, time, subId, confirm)
+            vm.schedule(s, scheduledText, scheduledAttachments, time, subId, confirm) {
+                if (value.text.isEmpty() && attachments.isEmpty()) {
+                    value = TextFieldValue(scheduledText, TextRange(scheduledText.length))
+                    attachments = scheduledAttachments
+                }
+            }
         }
     }
 }
@@ -319,7 +367,7 @@ private fun Counter(vm: AppViewModel, text: String, attachments: List<Attachment
     val asMms = vm.settings.longAsMms && parts > vm.settings.longAsMmsSegments
     Text(
         if (asMms) tr(R.string.mms_dluga_wiadomosc) else "$left · ${plural(parts, tr(R.string.sms_one), tr(R.string.sms_few), tr(R.string.sms_many))}",
-        color = if (parts > 3 && !asMms) Color(0xFFFFB74D) else Palette.TextFaint,
+        color = if (parts > 3 && !asMms) Palette.Warn else Palette.TextFaint,
         fontSize = 11.sp,
         modifier = Modifier.padding(top = 3.dp),
     )
@@ -333,15 +381,21 @@ private fun AttachmentChip(a: Attachment, onRemove: () -> Unit) {
             val bmp = rememberBitmap(a.uri, 256, video = a.mime.startsWith("video/"))
             if (bmp != null) Image(bmp.asImageBitmap(), a.name, contentScale = ContentScale.Crop, modifier = Modifier.size(72.dp))
         } else {
-            Column(Modifier.size(72.dp).padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            val context = LocalContext.current
+            val audio = a.mime.startsWith("audio/")
+            val playing = audio && AudioPlayer.uri == a.uri && AudioPlayer.playing
+            Column(
+                Modifier.size(72.dp).then(if (audio) Modifier.clickable { AudioPlayer.toggle(context, a.uri) {} } else Modifier).padding(6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                 Icon(
                     when {
-                        a.mime.startsWith("audio/") -> Icons.Rounded.AudioFile
+                        playing -> Icons.Rounded.Pause
+                        audio -> Icons.Rounded.PlayArrow
                         a.mime.contains("vcard") -> Icons.Rounded.ContactPage
                         else -> Icons.AutoMirrored.Rounded.InsertDriveFile
                     },
-                    null,
-                    tint = Color.White,
+                    if (playing) tr(R.string.pauza) else if (audio) tr(R.string.odtworz) else null,
+                    tint = Palette.Fg,
                     modifier = Modifier.size(24.dp),
                 )
                 Text(a.name, color = Palette.TextDim, fontSize = 9.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 11.sp)
@@ -388,8 +442,9 @@ fun ScheduleSheet(vm: AppViewModel, onDismiss: () -> Unit, onPick: (Long, Boolea
         }
         ActionRow(Icons.Rounded.Schedule, tr(R.string.wybierz_date_i_godzine)) {
             val c = Calendar.getInstance()
-            DatePickerDialog(context, { _, y, mo, d ->
-                TimePickerDialog(context, { _, h, mi ->
+            val dialogTheme = if (Palette.light) android.R.style.Theme_Material_Light_Dialog_Alert else android.R.style.Theme_Material_Dialog_Alert
+            DatePickerDialog(context, dialogTheme, { _, y, mo, d ->
+                TimePickerDialog(context, dialogTheme, { _, h, mi ->
                     val t = Calendar.getInstance().apply { set(y, mo, d, h, mi, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
                     if (t <= System.currentTimeMillis()) onDismiss() else onPick(t, settings.scheduleConfirm)
                 }, c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE), true).show()

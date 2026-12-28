@@ -12,14 +12,18 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Telephony
 import android.telephony.SmsManager
+import android.telephony.TelephonyManager
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.content.FileProvider
 import com.blacksingularities.opensms.data.BlockedLogEntry
 import com.blacksingularities.opensms.data.MessageStore
 import com.blacksingularities.opensms.data.Settings
 import com.blacksingularities.opensms.data.Sims
-import com.blacksingularities.opensms.data.normalizeNumber
+import com.blacksingularities.opensms.data.deliveryOf
+import com.blacksingularities.opensms.data.groupParticipants
 import com.blacksingularities.opensms.notify.Notifier
+import com.blacksingularities.opensms.data.Contacts
+import com.blacksingularities.opensms.sms.MessageSender
 import com.blacksingularities.opensms.sms.async
 import com.blacksingularities.opensms.sms.blockReason
 import java.io.File
@@ -37,6 +41,7 @@ object MmsDownloader {
     /** Powiadomienie WAP push: zapisuje „MMS do pobrania” i (domyślnie) od razu go pobiera. */
     fun onPush(context: Context, data: ByteArray, subId: Int) {
         val pdu = runCatching { Pdu.parse(data) }.getOrNull() ?: return
+        if (pdu.messageType == Pdu.DELIVERY_IND) return onDeliveryReport(context, pdu)
         if (pdu.messageType != Pdu.NOTIFICATION_IND) return
         val location = pdu.contentLocation ?: return
         val from = pdu.from ?: ""
@@ -46,9 +51,9 @@ object MmsDownloader {
             cr.query(Telephony.Mms.CONTENT_URI, arrayOf("_id"), "ct_l = ?", arrayOf(location), null)?.use { it.count > 0 }
         }.getOrNull() ?: false
         if (exists) return
-        val reason = blockReason(context, from, pdu.subject ?: "")
+        val reason = blockReason(context, from, pdu.subject ?: "", checkSpam = false)
         if (reason != null) {
-            Settings.get(context).addBlockedLog(BlockedLogEntry(from, "MMS" + (pdu.subject?.let { ": $it" } ?: ""), System.currentTimeMillis(), reason))
+            Settings.get(context).addBlockedLog(BlockedLogEntry(from, "MMS" + (pdu.subject?.let { ": $it" } ?: ""), System.currentTimeMillis(), reason.reason))
             return
         }
         val threadId = MessageStore(context).threadIdFor(listOf(from.ifBlank { "unknown" }))
@@ -72,11 +77,56 @@ object MmsDownloader {
             expiry = pdu.expiry,
         ) ?: return
         val row = uri.lastPathSegment?.toLongOrNull() ?: return
-        if (Settings.get(context).autoDownloadMms) {
-            download(context, row, location, subId, pdu.transactionId)
+        Settings.get(context).toggleTrashed(listOf(threadId), false)
+        if (Settings.get(context).autoDownloadMms && !roamingBlocked(context, subId)) {
+            runCatching { download(context, row, location, subId, pdu.transactionId) }
+                .onFailure { if (!MmsRetry.schedule(context, MmsRetry.DOWNLOAD, row)) Notifier.showMmsDownloadFailed(context, threadId) }
         } else {
             Notifier.showIncoming(context, threadId)
         }
+    }
+
+    /** Roaming danych bywa płatny, więc bez zgody w ustawieniach MMS czeka na przycisk „Pobierz”. */
+    fun roamingBlocked(context: Context, subId: Int): Boolean {
+        if (Settings.get(context).roamingMms) return false
+        val tm = context.getSystemService(TelephonyManager::class.java) ?: return false
+        return runCatching { (if (subId >= 0) tm.createForSubscriptionId(subId) else tm).isNetworkRoaming }.getOrDefault(false)
+    }
+
+    /** Raport doręczenia (m-delivery-ind) dopisuje stan do wysłanego MMS-a. */
+    private fun onDeliveryReport(context: Context, pdu: Pdu.Parsed) {
+        val id = pdu.messageId?.trim('<', '>')?.takeIf { it.isNotBlank() } ?: return
+        val cr = context.contentResolver
+        val row = runCatching {
+            cr.query(Telephony.Mms.CONTENT_URI, arrayOf("_id"), "msg_box = 2 AND (m_id = ? OR m_id = ?)", arrayOf(id, "<$id>"), null)
+                ?.use { if (it.moveToFirst()) it.getLong(0) else null }
+        }.getOrNull() ?: return
+        val s = Settings.get(context)
+        val recipients = MessageStore(context).mmsAddresses(row).filter { it.second != MessageStore.ADDR_FROM }.map { it.first }
+        val (status, waiting) = deliveryOf(row, pdu.responseStatus, pdu.to.firstOrNull().orEmpty(), recipients, s.mmsReports)
+        s.mmsReports = waiting
+        if (status != null) runCatching { cr.update(Uri.parse("content://mms/$row"), ContentValues().apply { put("st", status) }, null, null) }
+    }
+
+    /** Pobranie przez alarm [MmsRetry]. */
+    internal fun downloadAutomatically(context: Context, row: Long) {
+        val sub = runCatching {
+            context.contentResolver.query(Uri.parse("content://mms/$row"), arrayOf("sub_id"), null, null, null)?.use { if (it.moveToFirst()) it.getInt(0) else -1 }
+        }.getOrNull() ?: -1
+        // W roamingu zostaje przycisk „Pobierz”.
+        if (roamingBlocked(context, sub)) return MmsRetry.clear(context, MmsRetry.DOWNLOAD, row)
+        runCatching { start(context, row) }.onFailure { downloadFailed(context, row, permanent = false) }
+    }
+
+    private fun downloadFailed(context: Context, row: Long, permanent: Boolean) {
+        val uri = Uri.parse("content://mms/$row")
+        val expiry = runCatching {
+            context.contentResolver.query(uri, arrayOf("exp"), null, null, null)?.use { if (it.moveToFirst()) it.getLong(0) else 0L }
+        }.getOrNull() ?: 0L
+        val expired = expiry > 0 && expiry < System.currentTimeMillis() / 1000
+        if (permanent || expired) MmsRetry.clear(context, MmsRetry.DOWNLOAD, row)
+        else if (MmsRetry.schedule(context, MmsRetry.DOWNLOAD, row)) return
+        Notifier.threadOf(context, uri)?.let { Notifier.showMmsDownloadFailed(context, it) }
     }
 
     fun download(context: Context, row: Long, location: String, subId: Int, transactionId: String?) {
@@ -105,6 +155,11 @@ object MmsDownloader {
 
     /** Ponowne pobranie MMS wskazanego wiersza (przycisk „Pobierz” w rozmowie). */
     fun retry(context: Context, row: Long) {
+        MmsRetry.clear(context, MmsRetry.DOWNLOAD, row)
+        start(context, row)
+    }
+
+    private fun start(context: Context, row: Long) {
         var location: String? = null
         var sub = -1
         var tid: String? = null
@@ -128,20 +183,16 @@ object MmsDownloader {
         val data = file?.takeIf { it.exists() }?.readBytes()
         file?.delete()
         val pdu = if (resultCode == Activity.RESULT_OK && data != null && data.isNotEmpty()) runCatching { Pdu.parse(data) }.getOrNull() else null
-        if (pdu == null || pdu.messageType != Pdu.RETRIEVE_CONF) {
-            val threadId = runCatching {
-                cr.query(notifUri, arrayOf("thread_id"), null, null, null)?.use { c -> if (c.moveToFirst()) c.getLong(0) else null }
-            }.getOrNull()
-            if (threadId != null) Notifier.showMmsDownloadFailed(context, threadId)
-            return
-        }
+        // Wiersz „MMS do pobrania” zostaje, więc pobranie da się ponowić przyciskiem w rozmowie.
+        // Kody 0xE0 i wyższe to odmowa na stałe (np. wiadomość wygasła) – dalsze próby nic nie dadzą.
+        fun failed() = downloadFailed(context, row, permanent = (pdu?.retrieveStatus ?: 0) >= 0xE0)
+        if (pdu == null || !pdu.isRetrieved) return failed()
         val from = pdu.from ?: ""
-        val own = Sims.ownNumbers(context)
-        val others = (pdu.to + pdu.cc).filter { a -> normalizeNumber(a) !in own && normalizeNumber(a) != normalizeNumber(from) }
+        Sims.learnOwnNumber(context, from, pdu.to + pdu.cc)
         // Rozmowa 1:1, gdy wiadomość była tylko do nas; inaczej grupowa (bez własnego numeru).
-        val participants = if (pdu.to.size + pdu.cc.size <= 1) listOf(from) else (listOf(from) + others).distinct()
+        val participants = groupParticipants(from, pdu.to + pdu.cc, Sims.ownNumbers(context))
         val store = MessageStore(context)
-        val threadId = store.threadIdFor(participants.filter { it.isNotBlank() }.ifEmpty { listOf("unknown") })
+        val threadId = store.threadIdFor(participants.ifEmpty { listOf("unknown") })
         val saved = MmsPersister.insert(
             context = context,
             box = Telephony.Mms.MESSAGE_BOX_INBOX,
@@ -157,13 +208,14 @@ object MmsDownloader {
             parts = pdu.parts,
             read = false,
             subId = subId,
-        )
-        if (saved != null) {
-            runCatching {
-                if (pdu.date > 0) cr.update(saved, ContentValues().apply { put("date_sent", pdu.date) }, null, null)
-            }
-            runCatching { cr.delete(notifUri, null, null) }
+            allPartsRequired = true,
+        ) ?: return failed()
+        runCatching {
+            if (pdu.date > 0) cr.update(saved, ContentValues().apply { put("date_sent", pdu.date) }, null, null)
         }
+        runCatching { cr.delete(notifUri, null, null) }
+        MmsRetry.clear(context, MmsRetry.DOWNLOAD, row)
+        Settings.get(context).toggleTrashed(listOf(threadId), false)
         acknowledge(context, pdu.transactionId ?: intent.getStringExtra(EXTRA_TID), subId)
         Notifier.showIncoming(context, threadId)
     }
@@ -183,7 +235,8 @@ object MmsDownloader {
     /** Pliki tymczasowe starsze niż doba (np. po przerwanej wysyłce). */
     fun cleanup(context: Context) {
         val limit = System.currentTimeMillis() - 24 * 3600_000L
-        File(context.cacheDir, "mms").listFiles()?.filter { it.lastModified() < limit }?.forEach { it.delete() }
+        listOf("mms", "voice").forEach { d -> File(context.cacheDir, d).listFiles()?.filter { it.lastModified() < limit }?.forEach { it.delete() } }
+        MmsSender.cleanupPrepared(context, Settings.get(context).reloadScheduled().map { it.id }.toSet())
     }
 }
 
@@ -205,6 +258,7 @@ class MmsStatusReceiver : BroadcastReceiver() {
             when (intent.action) {
                 MmsSender.ACTION_MMS_SENT -> {
                     val uri = intent.data ?: return@async
+                    val scheduled = intent.getBooleanExtra(MessageSender.EXTRA_SCHEDULED, false)
                     intent.getStringExtra(MmsSender.EXTRA_FILE)?.let { File(it).delete() }
                     val conf = intent.getByteArrayExtra(SmsManager.EXTRA_MMS_DATA)?.let { runCatching { Pdu.parse(it) }.getOrNull() }
                     // Status odpowiedzi 0x80 = OK; brak potwierdzenia przy kodzie OK też traktujemy jako sukces.
@@ -217,11 +271,22 @@ class MmsStatusReceiver : BroadcastReceiver() {
                         runCatching { context.contentResolver.update(uri, v, null, null) }
                         val s = Settings.get(context)
                         uri.lastPathSegment?.let { s.failedMms = s.failedMms - it }
+                        uri.lastPathSegment?.toLongOrNull()?.let { MmsRetry.clear(context, MmsRetry.SEND, it) }
+                        if (scheduled) Notifier.threadOf(context, uri)?.let { id ->
+                            Notifier.showScheduledSent(context, id, Contacts.title(context, MessageStore(context).threadAddresses(id)))
+                        }
+                    } else if (MmsRetry.canResend(code, conf?.responseStatus) &&
+                        uri.lastPathSegment?.toLongOrNull()?.let { MmsRetry.schedule(context, MmsRetry.SEND, it) } == true
+                    ) {
+                        // Zostaje w skrzynce nadawczej; zmiana wiersza odświeża rozmowę z zapowiedzią kolejnej próby.
+                        context.contentResolver.notifyChange(uri, null)
                     } else {
+                        uri.lastPathSegment?.toLongOrNull()?.let { MmsRetry.clear(context, MmsRetry.SEND, it) }
                         MmsSender.markFailed(context, uri)
-                        Notifier.showFailed(context, uri, tr(R.string.nie_udalo_sie_wyslac_mms, code))
+                        Notifier.showFailed(context, uri, tr(R.string.nie_udalo_sie_wyslac_mms, code), force = scheduled)
                     }
                 }
+                MmsRetry.ACTION -> MmsRetry.fire(context, intent)
                 MmsDownloader.ACTION_DOWNLOADED -> MmsDownloader.onDownloaded(context, intent, code)
             }
         }

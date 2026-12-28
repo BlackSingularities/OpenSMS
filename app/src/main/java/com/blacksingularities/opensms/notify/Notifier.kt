@@ -32,6 +32,7 @@ import com.blacksingularities.opensms.data.Message
 import com.blacksingularities.opensms.data.MessageStore
 import com.blacksingularities.opensms.data.Settings
 import com.blacksingularities.opensms.sms.MessageSender
+import com.blacksingularities.opensms.sms.NotSentException
 import com.blacksingularities.opensms.sms.async
 import com.blacksingularities.opensms.ui.CopyActivity
 import com.blacksingularities.opensms.util.NotificationText
@@ -45,7 +46,9 @@ object Notifier {
     const val CHANNEL_MESSAGES = "messages"
     const val CHANNEL_ALERTS = "alerts"
     const val CHANNEL_UPDATES = "updates"
+    const val CHANNEL_BLOCKED = "blocked"
     const val EXTRA_THREAD = "thread_id"
+    const val EXTRA_BLOCKED_LOG = "blocked_log"
 
     /** Rozmowa otwarta na ekranie – nie pokazujemy dla niej powiadomień. */
     @Volatile
@@ -62,9 +65,42 @@ object Notifier {
                 NotificationChannel(CHANNEL_ALERTS, tr(R.string.bledy_i_zaplanowane), NotificationManager.IMPORTANCE_DEFAULT).apply {
                     description = tr(R.string.nieudane_wysylanie_mms_do_pobrania)
                 },
+                NotificationChannel(CHANNEL_BLOCKED, tr(R.string.zatrzymane_wiadomosci), NotificationManager.IMPORTANCE_LOW),
                 NotificationChannel(CHANNEL_UPDATES, tr(R.string.aktualizacje), NotificationManager.IMPORTANCE_LOW),
             ),
         )
+    }
+
+    private fun soundChannelId(threadId: Long) = "thread_$threadId"
+
+    /**
+     * Osobny kanał rozmowy (własny dźwięk i wibracja), o ile istnieje. Od Androida 11 to ten sam kanał, który
+     * użytkownik może utworzyć, przytrzymując powiadomienie rozmowy.
+     */
+    fun soundChannel(context: Context, threadId: Long): NotificationChannel? {
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return null
+        if (Build.VERSION.SDK_INT < 30) return nm.getNotificationChannel(soundChannelId(threadId))
+        // Gdy kanału rozmowy nie ma, system oddaje kanał nadrzędny.
+        return nm.getNotificationChannel(CHANNEL_MESSAGES, ConversationShortcuts.id(threadId))?.takeIf { it.conversationId != null }
+    }
+
+    /** Tworzy kanał rozmowy; dźwięk wybiera się potem w ustawieniach systemu. */
+    fun createSoundChannel(context: Context, threadId: Long, title: String): NotificationChannel? {
+        soundChannel(context, threadId)?.let { return it }
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return null
+        val base = nm.getNotificationChannel(CHANNEL_MESSAGES)
+        val channel = NotificationChannel(soundChannelId(threadId), title, NotificationManager.IMPORTANCE_HIGH).apply {
+            enableVibration(base?.shouldVibrate() ?: true)
+            if (base != null) setSound(base.sound, base.audioAttributes)
+            if (Build.VERSION.SDK_INT >= 30) setConversationId(CHANNEL_MESSAGES, ConversationShortcuts.id(threadId))
+        }
+        nm.createNotificationChannel(channel)
+        return soundChannel(context, threadId)
+    }
+
+    fun dropSoundChannel(context: Context, threadId: Long) {
+        val id = soundChannel(context, threadId)?.id ?: return
+        runCatching { context.getSystemService(NotificationManager::class.java)?.deleteNotificationChannel(id) }
     }
 
     private fun canNotify(context: Context): Boolean =
@@ -114,7 +150,7 @@ object Notifier {
         val texts = unread.map { m -> previewText(s.notificationPreview, m) }
         unread.forEachIndexed { i, m -> style.addMessage(texts[i], m.date, person(m.address)) }
         val last = unread.last()
-        val n = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
+        val n = NotificationCompat.Builder(context, soundChannel(context, threadId)?.id ?: CHANNEL_MESSAGES)
             .setSmallIcon(R.drawable.ic_notification)
             .setColor(0xFF000000.toInt())
             .setStyle(style)
@@ -131,11 +167,7 @@ object Notifier {
             .setOnlyAlertOnce(false)
             .setNumber(unread.size)
             .setVisibility(
-                when {
-                    !s.notificationPreview -> NotificationCompat.VISIBILITY_SECRET
-                    s.lockScreenContent -> NotificationCompat.VISIBILITY_PUBLIC
-                    else -> NotificationCompat.VISIBILITY_PRIVATE
-                },
+                if (s.lockScreenContent && s.notificationPreview) NotificationCompat.VISIBILITY_PUBLIC else NotificationCompat.VISIBILITY_PRIVATE,
             )
             .setPublicVersion(
                 NotificationCompat.Builder(context, CHANNEL_MESSAGES)
@@ -155,8 +187,9 @@ object Notifier {
         // Najwyżej trzy przyciski z krótkimi podpisami – więcej system ucina. Kolejność: kod, odpowiedź, kopiowanie, przeczytane.
         // Nadawcy alfanumeryczni nie przyjmują wiadomości – odpowiedź z powiadomienia byłaby ślepym zaułkiem.
         val canReply = addresses.any { canReplyTo(it) }
+        // Przy ukrytej treści przycisk „Kopiuj 123456” zdradzałby kod.
         // Kod kopiujemy tylko z wiadomości przychodzącej – tak samo jak znaczek w dymku rozmowy.
-        val codes = if (s.copyCodeAction && last.incoming) OneTimeCode.findAll(last.body).map { it.code } else emptyList()
+        val codes = if (s.copyCodeAction && s.notificationPreview && last.incoming) OneTimeCode.findAll(last.body).map { it.code } else emptyList()
         val copyable = if (s.notificationPreview) unread.filter { it.body.isNotBlank() }.map { it.body.trim().take(MAX_COPY) } else emptyList()
         codes.take(2).forEachIndexed { i, code -> n.addAction(copyCodeAction(context, threadId, code, i, keep = codes.size > 1)) }
         val copyText = copyable.isNotEmpty()
@@ -223,11 +256,36 @@ object Notifier {
         runCatching { NotificationManagerCompat.from(context).cancel(threadId.toInt()) }
     }
 
-    fun showFailed(context: Context, uri: Uri, reason: String) {
-        if (!Settings.get(context).notifyFailures || !canNotify(context)) return
-        val threadId = runCatching {
-            context.contentResolver.query(uri, arrayOf("thread_id"), null, null, null)?.use { c -> if (c.moveToFirst()) c.getLong(0) else null }
-        }.getOrNull() ?: return
+    /** Filtr spamu może się mylić, więc każde zatrzymanie jest widoczne (po cichu, bez dźwięku i bez treści). */
+    fun showSpamStopped(context: Context, address: String) {
+        if (!Settings.get(context).notifications || !canNotify(context)) return
+        val intent = Intent(context, MainActivity::class.java)
+            .setAction(Intent.ACTION_VIEW)
+            .putExtra(EXTRA_BLOCKED_LOG, true)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val open = PendingIntent.getActivity(context, SPAM_ID, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val n = NotificationCompat.Builder(context, CHANNEL_BLOCKED)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setColor(0xFF000000.toInt())
+            .setContentTitle(tr(R.string.zatrzymano_podejrzana))
+            .setContentText(tr(R.string.zatrzymano_podejrzana_od_1, Contacts.displayName(context, address)))
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .build()
+        runCatching { NotificationManagerCompat.from(context).notify(SPAM_ID, n) }
+    }
+
+    fun threadOf(context: Context, uri: Uri): Long? = runCatching {
+        context.contentResolver.query(uri, arrayOf("thread_id"), null, null, null)?.use { c -> if (c.moveToFirst()) c.getLong(0) else null }
+    }.getOrNull()
+
+    fun showFailed(context: Context, uri: Uri, reason: String, force: Boolean = false) {
+        showFailed(context, threadOf(context, uri) ?: return, reason, force)
+    }
+
+    /** [force] – mimo wyłączonych powiadomień o błędach (wiadomości zaplanowanej nikt nie pilnuje). */
+    fun showFailed(context: Context, threadId: Long, reason: String, force: Boolean) {
+        if (!(force || Settings.get(context).notifyFailures) || !canNotify(context)) return
         if (threadId == activeThread) return
         val addresses = MessageStore(context).threadAddresses(threadId)
         val title = Contacts.title(context, addresses)
@@ -277,7 +335,7 @@ object Notifier {
     }
 
     /** Pytanie o zaplanowaną wiadomość: „Wyślij” albo „Nie wysyłaj”; bez decyzji nic nie wychodzi. */
-    fun showScheduledConfirm(context: Context, m: ScheduledMessage, title: String) {
+    fun showScheduledConfirm(context: Context, m: ScheduledMessage, title: String, failure: String? = null) {
         if (!canNotify(context)) return
         fun act(action: String, code: Int) = PendingIntent.getBroadcast(
             context,
@@ -288,13 +346,14 @@ object Notifier {
         val open = context.packageManager.getLaunchIntentForPackage(context.packageName)?.let {
             PendingIntent.getActivity(context, m.id.toInt() + 3, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         }
+        val text = m.text.ifBlank { tr(R.string.zalacznik) }
         val n = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
             .setSmallIcon(R.drawable.ic_notification)
             .setColor(0xFF000000.toInt())
             .setLargeIcon(NotificationAvatars.largeIcon(context, m.addresses))
-            .setContentTitle(tr(R.string.wyslac_zaplanowana_wiadomosc))
-            .setContentText(tr(R.string.do_tresc_1, title, m.text))
-            .setStyle(NotificationCompat.BigTextStyle().bigText(tr(R.string.do_tresc_nl_1, title, m.text)))
+            .setContentTitle(if (failure == null) tr(R.string.wyslac_zaplanowana_wiadomosc) else tr(R.string.nie_wyslano_ponowic_1, failure))
+            .setContentText(tr(R.string.do_tresc_1, title, text))
+            .setStyle(NotificationCompat.BigTextStyle().bigText(tr(R.string.do_tresc_nl_1, title, text)))
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setOngoing(true)
@@ -336,6 +395,7 @@ object Notifier {
     private const val FAILED_BASE = 1_000_000
     private const val SCHEDULED_BASE = 2_000_000
     private const val CONFIRM_BASE = 3_000_000
+    private const val SPAM_ID = 4_000_001
 }
 
 /** Akcje z powiadomienia: odpowiedź, przeczytane, kopiowanie kodu. */
@@ -365,12 +425,16 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 async {
                     val store = MessageStore(context)
                     val addresses = store.threadAddresses(threadId)
-                    if (addresses.isNotEmpty()) {
-                        val sub = store.messages(threadId, 1).lastOrNull()?.subId ?: -1
-                        runCatching { MessageSender.send(context, addresses, text, subId = sub) }
-                    }
-                    if (Settings.get(context).markReadOnReply) store.markRead(threadId)
+                    val sub = store.messages(threadId, 1).lastOrNull()?.subId ?: -1
+                    val result = runCatching { MessageSender.send(context, addresses, text, subId = sub) }
+                    if (result.isSuccess && Settings.get(context).markReadOnReply) store.markRead(threadId)
                     Notifier.cancel(context, threadId)
+                    result.exceptionOrNull()?.let { e ->
+                        // Niezapisana odpowiedź zostaje jako szkic; zapisana czeka w rozmowie z „ponów”.
+                        val s = Settings.get(context)
+                        if (e !is NotSentException && s.drafts[threadId].isNullOrBlank()) s.saveDraft(threadId, text)
+                        Notifier.showFailed(context, (e as? NotSentException)?.threadId ?: threadId, e.message ?: tr(R.string.nie_udalo_sie_wyslac), force = true)
+                    }
                 }
             }
         }

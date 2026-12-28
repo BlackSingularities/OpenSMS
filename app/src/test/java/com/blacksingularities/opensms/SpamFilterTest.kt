@@ -14,6 +14,18 @@ class SpamFilterTest {
     }
 
     @Test
+    fun `kurier sklep i faktura ze zwyklym linkiem przechodza`() {
+        for (body in listOf(
+            "Twoja paczka została nadana. Uzupełnij adres dostawy lub śledź: https://inpost.pl/sledzenie",
+            "Zaległa faktura za prąd 120 zł. Ureguluj natychmiast: https://ebok.tauron.pl/f",
+            "Gratulacje! Nagroda z programu lojalnościowego czeka: https://zabka.pl/app",
+            "Przychodnia: pilne - potwierdź wizytę w ciągu 24 h: https://znanylekarz.pl/w/1",
+            "Your parcel is out for delivery. Redelivery options: https://dhl.com/x",
+            "Paczka została nadana, zmień adres dostawy: https://firma.pl/panel.top/x",
+        )) assertFalse(body, SpamFilter.isSpam(body))
+    }
+
+    @Test
     fun `zwykle wiadomosci przechodza`() {
         assertFalse(SpamFilter.isSpam("Hej, będę o 18. Kupić coś po drodze?"))
         assertFalse(SpamFilter.isSpam("Twój kod logowania do Allegro: 482913. Nie podawaj go nikomu."))

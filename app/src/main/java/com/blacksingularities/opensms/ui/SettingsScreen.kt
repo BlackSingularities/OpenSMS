@@ -88,6 +88,10 @@ import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material.icons.rounded.Autorenew
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Public
+import com.blacksingularities.opensms.data.AppTheme
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Slider
@@ -103,13 +107,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.blacksingularities.opensms.data.Backup
 import com.blacksingularities.opensms.data.BubbleSkin
 import com.blacksingularities.opensms.data.BubbleSpacing
 import com.blacksingularities.opensms.data.BubbleTint
@@ -165,7 +167,7 @@ fun SettingsScreen(vm: AppViewModel, page: SettingsPage, onRequestPermissions: (
     Column(Modifier.fillMaxSize().background(Palette.Ink).screenPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 2.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             RoundIcon(Icons.AutoMirrored.Rounded.ArrowBack, tr(R.string.wstecz), flat = true, onClick = { vm.back() })
-            Text(title, fontSize = 22.sp, fontWeight = FontWeight.Black, color = Color.White, modifier = Modifier.padding(start = 6.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, fontSize = 22.sp, fontWeight = FontWeight.Black, color = Palette.Fg, modifier = Modifier.padding(start = 6.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             Column(
@@ -211,7 +213,7 @@ private fun ConversationLookGroup(vm: AppViewModel) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 RowIcon(Icons.Rounded.ZoomIn)
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                    Text(tr(R.string.powiekszenie_dymkow), fontSize = 15.sp, color = Color.White)
+                    Text(tr(R.string.powiekszenie_dymkow), fontSize = 15.sp, color = Palette.Fg)
                     Text(
                         tr(R.string.s_1_w_rozmowie_zmienisz_je, (s.bubbleZoom * 100).roundToInt()),
                         fontSize = 12.sp,
@@ -226,7 +228,7 @@ private fun ConversationLookGroup(vm: AppViewModel) {
                 onValueChange = { s.bubbleZoom = (it * 20).roundToInt() / 20f },
                 valueRange = MIN_ZOOM..MAX_ZOOM,
                 modifier = Modifier.padding(start = 40.dp).height(36.dp),
-                colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Palette.PanelHigher),
+                colors = SliderDefaults.colors(thumbColor = Palette.Fg, activeTrackColor = Palette.Fg, inactiveTrackColor = Palette.PanelHigher),
             )
         }
         SwitchRow(Icons.Rounded.TouchApp, tr(R.string.powiekszanie_dwoma_palcami), tr(R.string.w_rozmowie_i_na_liscie), s.pinchZoom) { s.pinchZoom = it }
@@ -237,7 +239,7 @@ private fun ConversationLookGroup(vm: AppViewModel) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 RowIcon(Icons.Rounded.RoundedCorner)
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                    Text(tr(R.string.zaokraglenie_dymkow), fontSize = 15.sp, color = Color.White)
+                    Text(tr(R.string.zaokraglenie_dymkow), fontSize = 15.sp, color = Palette.Fg)
                     Text(
                         when {
                             s.bubbleRadius <= 0f -> tr(R.string.kanciaste_rogi)
@@ -257,7 +259,7 @@ private fun ConversationLookGroup(vm: AppViewModel) {
                 valueRange = 0f..28f,
                 steps = 27,
                 modifier = Modifier.padding(start = 40.dp).height(36.dp),
-                colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Palette.PanelHigher),
+                colors = SliderDefaults.colors(thumbColor = Palette.Fg, activeTrackColor = Palette.Fg, inactiveTrackColor = Palette.PanelHigher),
             )
         }
         CompactChoice(Icons.Rounded.AspectRatio, tr(R.string.szerokosc_dymkow), BubbleWidth.entries, s.bubbleWidth, { it.label }) { s.bubbleWidth = it }
@@ -310,31 +312,28 @@ private fun ColumnScope.MainSettings(vm: AppViewModel, onRequestPermissions: () 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var signatureDialog by remember { mutableStateOf(false) }
-    var backupProgress by remember { mutableStateOf<Float?>(null) }
+    var numberDialog by remember { mutableStateOf(false) }
+    var exportDialog by remember { mutableStateOf(false) }
+    // Hasło i zakres wybrane w oknie, zanim system zapyta o miejsce zapisu.
+    var exportChoice by remember { mutableStateOf<Pair<CharArray?, Boolean>?>(null) }
+    var importSource by remember { mutableStateOf<Uri?>(null) }
 
-    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            backupProgress = 0f
-            val r = withContext(Dispatchers.IO) { runCatching { Backup.export(context, uri) } }
-            backupProgress = null
-            vm.toast = r.fold({ tr(R.string.zapisano_kopie_1, plural(it, tr(R.string.wiadomosc_2), tr(R.string.wiadomosci_2), tr(R.string.wiadomosci_2))) }, { it.message ?: tr(R.string.blad_zapisu) })
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        val choice = exportChoice
+        exportChoice = null
+        when {
+            uri == null -> choice?.first?.fill(' ')
+            // Aplikacja mogła zostać odtworzona w trakcie wyboru miejsca – bez hasła nie zapisujemy po cichu otwartej kopii.
+            choice == null -> vm.toast = tr(R.string.blad_zapisu)
+            else -> vm.exportBackup(uri, choice.first, choice.second)
         }
     }
-    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            backupProgress = 0f
-            val r = withContext(Dispatchers.IO) { runCatching { Backup.import(context, uri) { p -> backupProgress = p } } }
-            backupProgress = null
-            vm.toast = r.fold({ tr(R.string.przywrocono_1_z_2_pozostale, it.added, it.total) }, { it.message ?: tr(R.string.blad_odczytu) })
-            vm.reload()
-        }
-    }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> importSource = uri }
 
     UpdateBanner(vm)
 
     Group(tr(R.string.wyglad)) {
+        CompactChoice(Icons.Rounded.DarkMode, tr(R.string.motyw), AppTheme.entries, s.theme, { it.label }) { s.theme = it }
         CompactChoice(Icons.Rounded.FontDownload, tr(R.string.rozmiar_tekstu_wiadomosci), TextSize.entries, s.textSize, { it.label }, short = {
             when (it) {
                 TextSize.SMALL -> "S"
@@ -364,6 +363,7 @@ private fun ColumnScope.MainSettings(vm: AppViewModel, onRequestPermissions: () 
         SwitchRow(Icons.AutoMirrored.Rounded.KeyboardReturn, tr(R.string.enter_wysyla), tr(R.string.klawisz_enter_wysyla_zamiast_nowej), s.enterSends) { s.enterSends = it }
         SwitchRow(Icons.Rounded.Spellcheck, tr(R.string.bez_polskich_znakow), tr(R.string.zamienia_aa_ll_sms_miesci), s.stripAccents) { s.stripAccents = it }
         SwitchRow(Icons.Rounded.Groups, tr(R.string.rozmowy_grupowe_jako_mms), tr(R.string.wylaczone_osobny_sms_do_kazdego), s.groupAsMms) { s.groupAsMms = it }
+        ActionRow(Icons.Rounded.SimCard, tr(R.string.moj_numer), s.ownNumber.ifBlank { tr(R.string.moj_numer_auto) }) { numberDialog = true }
         SwitchRow(Icons.Rounded.Image, tr(R.string.dlugie_wiadomosci_jako_mms), tr(R.string.zamiast_wielu_czesci_sms), s.longAsMms) { s.longAsMms = it }
         if (s.longAsMms) {
             CompactChoice(Icons.AutoMirrored.Rounded.TextSnippet, tr(R.string.prog_zamiany_na_mms), listOf(2, 3, 4, 6, 8), s.longAsMmsSegments, { tr(R.string.powyzej_1, plural(it, tr(R.string.czesc_one), tr(R.string.czesc_few), tr(R.string.czesc_many))) }, short = { it.toString() }) {
@@ -372,6 +372,8 @@ private fun ColumnScope.MainSettings(vm: AppViewModel, onRequestPermissions: () 
         }
         CompactChoice(Icons.Rounded.Image, tr(R.string.limit_rozmiaru_mms), MmsLimit.entries, s.mmsLimit, { it.label }, hint = tr(R.string.zdjecia_sa_zmniejszane)) { s.mmsLimit = it }
         SwitchRow(Icons.Rounded.CloudDownload, tr(R.string.automatyczne_pobieranie_mms), tr(R.string.wylaczone_mms_pobierasz_przyciskiem_w), s.autoDownloadMms) { s.autoDownloadMms = it }
+        SwitchRow(Icons.Rounded.Public, tr(R.string.mms_w_roamingu), tr(R.string.mms_w_roamingu_opis), s.roamingMms, enabled = s.autoDownloadMms) { s.roamingMms = it }
+        SwitchRow(Icons.Rounded.Autorenew, tr(R.string.ponawianie_mms), tr(R.string.ponawianie_mms_opis), s.autoRetryMms) { s.autoRetryMms = it }
         if (vm.sims.size > 1) {
             val options = listOf(-1) + vm.sims.map { it.subId }
             CompactChoice(Icons.Rounded.SimCard, tr(R.string.domyslna_karta_sim), options, if (s.defaultSubId in options) s.defaultSubId else -1, { id ->
@@ -433,14 +435,26 @@ private fun ColumnScope.MainSettings(vm: AppViewModel, onRequestPermissions: () 
             vm.loadStats(); vm.push(Screen.SettingsScreen(SettingsPage.STATS))
         }
         ActionRow(Icons.Rounded.Upload, tr(R.string.eksportuj_sms_do_pliku), tr(R.string.kopia_zapasowa_w_formacie_json)) {
-            val stamp = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-            exportLauncher.launch("OpenSMS-kopia-$stamp.json")
+            exportDialog = true
         }
         ActionRow(Icons.Rounded.Download, tr(R.string.importuj_sms_z_pliku), tr(R.string.pomija_wiadomosci_ktore_juz_sa)) {
-            importLauncher.launch(arrayOf("application/json", "application/octet-stream", "text/plain"))
+            // Różne telefony różnie opisują typ pliku kopii, więc pokazujemy wszystkie.
+            importLauncher.launch(arrayOf("*/*"))
         }
-        backupProgress?.let { p ->
-            LinearProgressIndicator(progress = { p }, color = Color.White, trackColor = Color.White.copy(alpha = 0.12f), modifier = Modifier.fillMaxWidth().padding(12.dp))
+        vm.backupProgress?.let { p ->
+            LinearProgressIndicator(progress = { p }, color = Palette.Fg, trackColor = Palette.Fg.copy(alpha = 0.12f), modifier = Modifier.fillMaxWidth().padding(12.dp))
+        }
+    }
+
+    if (exportDialog) ExportDialog(onDismiss = { exportDialog = false }) { password, withMms ->
+        exportDialog = false
+        exportChoice = password to withMms
+        exportLauncher.launch("OpenSMS-" + SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) + ".opensms")
+    }
+    importSource?.let { uri ->
+        ImportDialog(uri, onDismiss = { importSource = null }) { password, withSettings ->
+            importSource = null
+            vm.importBackup(uri, password, withSettings)
         }
     }
 
@@ -499,6 +513,20 @@ private fun ColumnScope.MainSettings(vm: AppViewModel, onRequestPermissions: () 
         textAlign = TextAlign.Center,
     )
 
+    if (numberDialog) {
+        var text by remember { mutableStateOf(s.ownNumber) }
+        DarkDialog(
+            title = tr(R.string.moj_numer),
+            onDismiss = { numberDialog = false },
+            buttons = {
+                PillButton(tr(R.string.anuluj), primary = false, onClick = { numberDialog = false })
+                PillButton(tr(R.string.zapisz), onClick = { s.ownNumber = text.trim(); numberDialog = false })
+            },
+        ) {
+            Text(tr(R.string.moj_numer_opis), color = Palette.TextDim, fontSize = 13.sp)
+            DarkField(text, { text = it }, tr(R.string.moj_numer))
+        }
+    }
     if (signatureDialog) {
         var text by remember { mutableStateOf(s.signature) }
         DarkDialog(
@@ -551,6 +579,11 @@ private fun ColumnScope.BlockedPage(vm: AppViewModel) {
             ActionRow(Icons.AutoMirrored.Rounded.TextSnippet, k, tr(R.string.dotknij_aby_usunac)) { s.blockedKeywords = s.blockedKeywords - k }
         }
     }
+    if (s.trustedSenders.isNotEmpty()) Group(tr(R.string.zaufani_nadawcy)) {
+        s.trustedSenders.sorted().forEach { t ->
+            ActionRow(Icons.Rounded.Shield, formatNumber(t), tr(R.string.dotknij_aby_usunac)) { s.trustedSenders = s.trustedSenders - t }
+        }
+    }
     ActionRow(Icons.Rounded.History, tr(R.string.zatrzymane_wiadomosci), plural(s.blockedLog.size, tr(R.string.wiadomosc_2), tr(R.string.wiadomosci_2), tr(R.string.wiadomosci_2))) {
         vm.push(Screen.SettingsScreen(SettingsPage.BLOCKED_LOG))
     }
@@ -568,18 +601,24 @@ private fun ColumnScope.BlockedLogPage(vm: AppViewModel) {
         return
     }
     s.blockedLog.forEach { e ->
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.White.copy(alpha = 0.06f)).padding(14.dp)) {
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Fg.copy(alpha = 0.06f)).padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(formatNumber(e.address), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                Text(formatNumber(e.address), color = Palette.Fg, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(1f))
                 Text(formatListTime(e.date, false), color = Palette.TextFaint, fontSize = 12.sp)
             }
             Text(e.reason, color = Palette.Record, fontSize = 11.sp)
             Text(e.body, color = Palette.TextDim, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 6, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
             Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PillButton(tr(R.string.przywroc_do_skrzynki), primary = false, icon = Icons.Rounded.Restore, onClick = {
+                PillButton(tr(if (e.spam) R.string.to_nie_spam else R.string.przywroc_do_skrzynki), primary = false, icon = Icons.Rounded.Restore, onClick = {
                     scope.launch {
-                        withContext(Dispatchers.IO) { MessageStore(context).insertIncomingSms(e.address, e.body, e.date, -1, read = true) }
-                        vm.toast = tr(R.string.przywrocono_do_skrzynki)
+                        val saved = withContext(Dispatchers.IO) { MessageStore(context).insertIncomingSms(e.address, e.body, e.date, -1, read = true, date = e.date) }
+                        if (saved == null) {
+                            vm.toast = tr(R.string.nie_mozna_zapisac_wiadomosci)
+                            return@launch
+                        }
+                        if (e.spam && !s.isTrusted(e.address)) s.trustedSenders = s.trustedSenders + e.address
+                        s.removeBlockedLog(e)
+                        vm.toast = tr(if (e.spam) R.string.przywrocono_nie_spam else R.string.przywrocono_do_skrzynki)
                     }
                 })
                 PillButton(tr(R.string.kopiuj), primary = false, icon = Icons.Rounded.ContentCopy, onClick = { MediaActions.copy(context, e.body); vm.toast = tr(R.string.skopiowano) })
@@ -644,10 +683,10 @@ private fun ColumnScope.ScheduledPage(vm: AppViewModel) {
         return
     }
     s.scheduled.forEach { m ->
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.White.copy(alpha = 0.06f)).padding(14.dp)) {
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Fg.copy(alpha = 0.06f)).padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.Schedule, null, tint = Color.White, modifier = Modifier.size(18.dp))
-                Text(formatFull(m.time).substringBeforeLast(':'), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.padding(start = 8.dp).weight(1f))
+                Icon(Icons.Rounded.Schedule, null, tint = Palette.Fg, modifier = Modifier.size(18.dp))
+                Text(formatFull(m.time).substringBeforeLast(':'), color = Palette.Fg, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.padding(start = 8.dp).weight(1f))
                 if (m.confirm) {
                     val waiting = m.time <= System.currentTimeMillis()
                     Text(
@@ -659,17 +698,19 @@ private fun ColumnScope.ScheduledPage(vm: AppViewModel) {
                 }
             }
             Text(tr(R.string.do_2) + m.addresses.joinToString(", ") { com.blacksingularities.opensms.data.Contacts.displayName(context, it) }, color = Palette.TextDim, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
-            Text(m.text, color = Color.White, fontSize = 14.sp, lineHeight = 19.sp, modifier = Modifier.padding(top = 6.dp))
+            if (m.text.isNotBlank()) Text(m.text, color = Palette.Fg, fontSize = 14.sp, lineHeight = 19.sp, modifier = Modifier.padding(top = 6.dp))
+            if (m.attachments.isNotEmpty()) {
+                Text(tr(R.string.zalaczniki_2) + ": " + m.attachments.size, color = Palette.TextDim, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+            }
             Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PillButton(tr(R.string.wyslij_teraz), icon = Icons.AutoMirrored.Rounded.Send, onClick = {
-                    Scheduler.cancel(context, m.id)
-                    vm.send(Screen.Thread(null, m.addresses), m.text, emptyList(), m.subId)
+                    vm.sendScheduledNow(m.id)
                     vm.toast = tr(R.string.wysylanie_2)
                 })
                 PillButton(tr(R.string.anuluj), primary = false, icon = Icons.Rounded.Delete, onClick = { Scheduler.cancel(context, m.id); vm.toast = tr(R.string.anulowano) })
                 PillButton(tr(R.string.edytuj), primary = false, icon = Icons.Rounded.Edit, onClick = {
-                    Scheduler.cancel(context, m.id)
-                    vm.openAddresses(m.addresses, m.text)
+                    Scheduler.cancel(context, m.id, keepFiles = true)
+                    vm.openAddresses(m.addresses, m.text, m.attachments)
                 })
             }
         }
@@ -681,7 +722,7 @@ private fun ColumnScope.StatsPage(vm: AppViewModel) {
     val st = vm.stats
     if (st == null) {
         Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) {
-            androidx.compose.material3.CircularProgressIndicator(color = Color.White)
+            androidx.compose.material3.CircularProgressIndicator(color = Palette.Fg)
         }
         return
     }
@@ -704,11 +745,11 @@ private fun ColumnScope.StatsPage(vm: AppViewModel) {
             st.top.forEach { (name, n) ->
                 Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
                     Row {
-                        Text(name, color = Color.White, fontSize = 14.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(name, color = Palette.Fg, fontSize = 14.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(n.toString(), color = Palette.TextDim, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     }
-                    Box(Modifier.padding(top = 5.dp).fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.08f))) {
-                        Box(Modifier.fillMaxWidth(n.toFloat() / max).height(6.dp).clip(RoundedCornerShape(50)).background(Color.White))
+                    Box(Modifier.padding(top = 5.dp).fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)).background(Palette.Fg.copy(alpha = 0.08f))) {
+                        Box(Modifier.fillMaxWidth(n.toFloat() / max).height(6.dp).clip(RoundedCornerShape(50)).background(Palette.Fg))
                     }
                 }
             }
@@ -719,7 +760,7 @@ private fun ColumnScope.StatsPage(vm: AppViewModel) {
 @Composable
 private fun StatTile(label: String, value: String, modifier: Modifier) {
     Column(modifier.clip(RoundedCornerShape(18.dp)).background(Palette.PanelHigh).padding(16.dp)) {
-        Text(value, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Black)
+        Text(value, color = Palette.Fg, fontSize = 26.sp, fontWeight = FontWeight.Black)
         Text(label, color = Palette.TextDim, fontSize = 12.sp)
     }
 }

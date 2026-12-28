@@ -5,12 +5,22 @@ import com.blacksingularities.opensms.tr
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.net.Uri
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.properties.ReadWriteProperty
 import kotlin.reflect.KProperty
+
+/** Motyw aplikacji. */
+enum class AppTheme(private val labelRes: Int) {
+    DARK(R.string.motyw_ciemny),
+    LIGHT(R.string.motyw_jasny),
+    SYSTEM(R.string.motyw_systemowy);
+
+    val label: String get() = tr(labelRes)
+}
 
 /** Rozmiar tekstu wiadomości. */
 enum class TextSize(private val labelRes: Int, val scale: Float) {
@@ -38,7 +48,8 @@ enum class BubbleTint(private val labelRes: Int) {
     GRAPHITE(R.string.grafit),
     OUTLINE(R.string.kontur);
 
-    val label: String get() = tr(labelRes)
+    /** „Biały” to kolor akcentu, więc w jasnym motywie dymek jest czarny. */
+    val label: String get() = tr(if (this == WHITE && com.blacksingularities.opensms.ui.theme.Palette.light) R.string.czarny else labelRes)
 }
 
 /**
@@ -111,10 +122,12 @@ data class ScheduledMessage(
     val subId: Int,
     /** true: o czasie przychodzi powiadomienie z pytaniem, a wysyłka dopiero po „Wyślij”. */
     val confirm: Boolean = false,
+    /** Załączniki MMS skopiowane do pamięci aplikacji i zmniejszone już przy planowaniu. */
+    val attachments: List<Attachment> = emptyList(),
 )
 
 /** Wiadomość zatrzymana przez filtr (do przejrzenia w ustawieniach). */
-data class BlockedLogEntry(val address: String, val body: String, val date: Long, val reason: String)
+data class BlockedLogEntry(val address: String, val body: String, val date: Long, val reason: String, val spam: Boolean = false)
 
 /**
  * Ustawienia aplikacji w SharedPreferences. Każde pole jest też stanem Compose,
@@ -122,8 +135,13 @@ data class BlockedLogEntry(val address: String, val body: String, val date: Long
  */
 class Settings private constructor(context: Context) {
     private val sp: SharedPreferences = context.getSharedPreferences("opensms", Context.MODE_PRIVATE)
+        .also { runCatching { dropForeignIds(context, it) } }
+
+    /** Wszystkie pola po nazwie – do kopii zapasowej (musi powstać przed samymi polami). */
+    private val fields = LinkedHashMap<String, Pref<*>>()
 
     // Wygląd
+    var theme by enumPref("theme", AppTheme.DARK)
     var textSize by enumPref("textSize", TextSize.NORMAL)
     var colorAvatars by boolPref("colorAvatars", true)
     var showSimBadge by boolPref("showSimBadge", true)
@@ -172,6 +190,10 @@ class Settings private constructor(context: Context) {
     var confirmDelete by boolPref("confirmDelete", true)
     var defaultSubId by intPref("defaultSubId", -1)
     var autoDownloadMms by boolPref("autoDownloadMms", true)
+    /** Pobieranie MMS w roamingu – domyślnie wyłączone, bo bywa płatne. */
+    var roamingMms by boolPref("roamingMms", false)
+    /** Samodzielne ponawianie wysyłki i pobierania MMS po chwilowym błędzie sieci. */
+    var autoRetryMms by boolPref("autoRetryMms", true)
 
     // Powiadomienia
     var notifications by boolPref("notifications", true)
@@ -187,6 +209,8 @@ class Settings private constructor(context: Context) {
     var blockedKeywords by stringSetPref("blockedKeywords")
     /** Automatyczne zatrzymywanie podejrzanych wiadomości od nieznanych nadawców. */
     var spamFilter by boolPref("spamFilter", true)
+    /** Nadawcy oznaczeni „To nie spam” – filtr spamu ich nie sprawdza. */
+    var trustedSenders by stringSetPref("trustedSenders")
     /** Odblokowanie aplikacji odciskiem palca, twarzą albo PIN-em ekranu blokady. */
     var appLock by boolPref("appLock", false)
     /** Treść wiadomości widoczna na ekranie blokady (domyślnie ukryta). */
@@ -199,6 +223,16 @@ class Settings private constructor(context: Context) {
     /** Kosz: wpisy „threadId:czas przeniesienia”. */
     var trash by stringSetPref("trash")
     var failedMms by stringSetPref("failedMms")
+    /** MMS-y czekające na ponowienie, patrz [com.blacksingularities.opensms.mms.MmsRetry]. */
+    var mmsRetries by stringSetPref("mmsRetries")
+    /** Raporty doręczenia MMS do kilku osób: „id|adres”, dopóki nie zbiorą się wszystkie. */
+    var mmsReports by stringSetPref("mmsReports")
+    /** Usunięte wiadomości czekające na koniec czasu „Cofnij” („klucz:data”) – znikną także po zamknięciu aplikacji. */
+    var pendingDelete by stringSetPref("pendingDelete")
+    /** Własny numer wpisany ręcznie (kilka po przecinku) – wiele kart SIM go nie podaje. */
+    var ownNumber by stringPref("ownNumber", "")
+    /** Własne numery rozpoznane z MMS-ów zaadresowanych tylko do nas. */
+    var learnedNumbers by stringSetPref("learnedNumbers")
 
     // Aktualizacje
     var autoUpdateCheck by boolPref("autoUpdateCheck", true)
@@ -254,6 +288,59 @@ class Settings private constructor(context: Context) {
         writeDrafts(d)
     }
 
+    // --- Kopia zapasowa ---
+
+    /** Ustawienia, szablony, blokady i lista zatrzymanych. Bez danych związanych z tym telefonem. */
+    fun exportJson(): JSONObject {
+        val prefs = JSONObject()
+        fields.forEach { (key, p) -> if (key !in LOCAL_KEYS) prefs.put(key, p.toJson()) }
+        return JSONObject()
+            .put("prefs", prefs)
+            .put("templates", JSONArray(templates.map { it.text }))
+            .put("blockedLog", blockedLogJson(blockedLog))
+    }
+
+    /** Ustawienia zastępują obecne, a listy (blokady, zaufani, szablony, zatrzymane) się sumują – nic nie ginie. */
+    fun importJson(o: JSONObject) {
+        val prefs = o.optJSONObject("prefs") ?: JSONObject()
+        fields.forEach { (key, p) -> if (key !in LOCAL_KEYS && !prefs.isNull(key)) p.fromJson(prefs.get(key)) }
+        o.optJSONArray("templates")?.let { a ->
+            val texts = (0 until a.length()).map(a::getString)
+            val known = templates.map { it.text }.toSet()
+            val first = (templates.maxOfOrNull { it.id } ?: 0L) + 1
+            saveTemplates(templates + texts.filter { it !in known }.distinct().mapIndexed { i, t -> Template(first + i, t) })
+        }
+        o.optJSONArray("blockedLog")?.let { a -> writeBlockedLog((blockedLog + parseBlockedLog(a)).distinct().sortedByDescending { it.date }.take(200)) }
+    }
+
+    /** Przypięcia, archiwum, wyciszenia i szkice. Id rozmów są inne w każdym telefonie, więc zapisujemy numery. */
+    fun exportThreads(list: List<Conversation>): JSONArray {
+        val out = JSONArray()
+        list.forEach { c ->
+            val id = c.threadId
+            val draft = drafts[id]
+            if (c.addresses.isNotEmpty() && (isPinned(id) || isArchived(id) || isMuted(id) || draft != null)) {
+                out.put(
+                    JSONObject().put("to", JSONArray(c.addresses)).put("pinned", isPinned(id)).put("archived", isArchived(id))
+                        .put("muted", isMuted(id)).put("draft", draft),
+                )
+            }
+        }
+        return out
+    }
+
+    fun importThreads(list: JSONArray, threadFor: (List<String>) -> Long) {
+        for (i in 0 until list.length()) {
+            val o = list.getJSONObject(i)
+            val to = o.getJSONArray("to")
+            val id = threadFor((0 until to.length()).map(to::getString))
+            if (o.optBoolean("pinned")) togglePinned(listOf(id), true)
+            if (o.optBoolean("archived")) toggleArchived(listOf(id), true)
+            if (o.optBoolean("muted")) toggleMuted(id, true)
+            if (!o.isNull("draft") && drafts[id].isNullOrBlank()) saveDraft(id, o.getString("draft"))
+        }
+    }
+
     // --- Numery zablokowane ---
 
     fun isBlockedNumber(address: String): Boolean {
@@ -266,29 +353,37 @@ class Settings private constructor(context: Context) {
         return blockedKeywords.firstOrNull { it.isNotBlank() && t.contains(it.lowercase()) }
     }
 
+    fun isTrusted(address: String): Boolean = trustedSenders.any { sameAddress(it, address) }
+
+    /** Podejrzenie spamu to tylko domysł, więc taka wiadomość zostaje na liście nawet przy wyłączonym zapisywaniu. */
     fun addBlockedLog(entry: BlockedLogEntry) {
-        if (!keepBlockedLog) return
-        val list = (listOf(entry) + blockedLog).take(200)
-        blockedLogState.value = list
-        val arr = JSONArray()
-        list.forEach {
-            arr.put(JSONObject().put("a", it.address).put("b", it.body).put("d", it.date).put("r", it.reason))
-        }
-        sp.edit().putString("blockedLog", arr.toString()).apply()
+        if (!keepBlockedLog && !entry.spam) return
+        writeBlockedLog((listOf(entry) + blockedLog).take(200))
     }
+
+    fun removeBlockedLog(entry: BlockedLogEntry) = writeBlockedLog(blockedLog - entry)
+
+    private fun writeBlockedLog(list: List<BlockedLogEntry>) {
+        blockedLogState.value = list
+        sp.edit().putString("blockedLog", blockedLogJson(list).toString()).apply()
+    }
+
+    private fun blockedLogJson(list: List<BlockedLogEntry>) = JSONArray(
+        list.map { JSONObject().put("a", it.address).put("b", it.body).put("d", it.date).put("r", it.reason).put("s", it.spam) },
+    )
 
     fun clearBlockedLog() {
         blockedLogState.value = emptyList()
         sp.edit().remove("blockedLog").apply()
     }
 
-    private fun readBlockedLog(): List<BlockedLogEntry> = runCatching {
-        val arr = JSONArray(sp.getString("blockedLog", "[]"))
-        (0 until arr.length()).map {
-            val o = arr.getJSONObject(it)
-            BlockedLogEntry(o.optString("a"), o.optString("b"), o.optLong("d"), o.optString("r"))
-        }
-    }.getOrDefault(emptyList())
+    private fun readBlockedLog(): List<BlockedLogEntry> =
+        runCatching { parseBlockedLog(JSONArray(sp.getString("blockedLog", "[]"))) }.getOrDefault(emptyList())
+
+    private fun parseBlockedLog(arr: JSONArray): List<BlockedLogEntry> = (0 until arr.length()).map {
+        val o = arr.getJSONObject(it)
+        BlockedLogEntry(o.optString("a"), o.optString("b"), o.optLong("d"), o.optString("r"), o.optBoolean("s", o.optString("r") == tr(R.string.podejrzenie_spamu)))
+    }
 
     // --- Szablony szybkich odpowiedzi ---
 
@@ -335,7 +430,8 @@ class Settings private constructor(context: Context) {
         list.forEach { m ->
             arr.put(
                 JSONObject().put("id", m.id).put("text", m.text).put("time", m.time).put("sub", m.subId).put("confirm", m.confirm)
-                    .put("to", JSONArray(m.addresses)),
+                    .put("to", JSONArray(m.addresses))
+                    .put("files", JSONArray(m.attachments.map { JSONObject().put("uri", it.uri.toString()).put("mime", it.mime).put("name", it.name) })),
             )
         }
         sp.edit().putString("scheduled", arr.toString()).commit()
@@ -359,23 +455,30 @@ class Settings private constructor(context: Context) {
                 o.getLong("time"),
                 o.optInt("sub", -1),
                 o.optBoolean("confirm", false),
+                o.optJSONArray("files")?.let { f ->
+                    (0 until f.length()).map { i -> f.getJSONObject(i).let { a -> Attachment(Uri.parse(a.getString("uri")), a.getString("mime"), a.getString("name")) } }
+                }.orEmpty(),
             )
         }.sortedBy { it.time }
     }.getOrDefault(emptyList())
 
     // --- Delegaty ---
 
-    private fun boolPref(key: String, def: Boolean) = Pref(key, def, { sp.getBoolean(key, def) }, { putBoolean(key, it) })
-    private fun intPref(key: String, def: Int) = Pref(key, def, { sp.getInt(key, def) }, { putInt(key, it) })
-    private fun floatPref(key: String, def: Float) = Pref(key, def, { sp.getFloat(key, def) }, { putFloat(key, it) })
-    private fun longPref(key: String, def: Long) = Pref(key, def, { sp.getLong(key, def) }, { putLong(key, it) })
-    private fun stringPref(key: String, def: String) = Pref(key, def, { sp.getString(key, def) ?: def }, { putString(key, it) })
-    private fun stringSetPref(key: String) = Pref<Set<String>>(key, emptySet(), { sp.getStringSet(key, emptySet())?.toSet() ?: emptySet() }, { putStringSet(key, it) })
+    private fun boolPref(key: String, def: Boolean) = Pref(key, def, { sp.getBoolean(key, def) }, { putBoolean(key, it) }, { it as? Boolean })
+    private fun intPref(key: String, def: Int) = Pref(key, def, { sp.getInt(key, def) }, { putInt(key, it) }, { (it as? Number)?.toInt() })
+    private fun floatPref(key: String, def: Float) = Pref(key, def, { sp.getFloat(key, def) }, { putFloat(key, it) }, { (it as? Number)?.toFloat() })
+    private fun longPref(key: String, def: Long) = Pref(key, def, { sp.getLong(key, def) }, { putLong(key, it) }, { (it as? Number)?.toLong() })
+    private fun stringPref(key: String, def: String) = Pref(key, def, { sp.getString(key, def) ?: def }, { putString(key, it) }, { it as? String })
+    private fun stringSetPref(key: String) = Pref<Set<String>>(key, emptySet(), { sp.getStringSet(key, emptySet())?.toSet() ?: emptySet() }, { putStringSet(key, it) }, { v ->
+        // Zbiory (blokady, zaufani) łączymy z obecnymi, żeby przywrócenie kopii niczego nie odblokowało.
+        (v as? JSONArray)?.let { a -> (0 until a.length()).map(a::getString).toSet() + sp.getStringSet(key, emptySet()).orEmpty() }
+    })
     private inline fun <reified E : Enum<E>> enumPref(key: String, def: E) = Pref(
         key,
         def,
         { runCatching { enumValueOf<E>(sp.getString(key, def.name)!!) }.getOrDefault(def) },
         { putString(key, it.name) },
+        { v -> enumValues<E>().firstOrNull { it.name == v } },
     )
 
     private inner class Pref<T>(
@@ -383,14 +486,33 @@ class Settings private constructor(context: Context) {
         def: T,
         read: () -> T,
         private val write: SharedPreferences.Editor.(T) -> Unit,
+        /** Wartość z kopii zapasowej; null, gdy ma zły typ. */
+        private val parse: (Any) -> T?,
     ) : ReadWriteProperty<Any?, T> {
         private val state: MutableState<T> = mutableStateOf(runCatching(read).getOrDefault(def))
 
+        init {
+            fields[key] = this
+        }
+
         override fun getValue(thisRef: Any?, property: KProperty<*>): T = state.value
 
-        override fun setValue(thisRef: Any?, property: KProperty<*>, value: T) {
+        override fun setValue(thisRef: Any?, property: KProperty<*>, value: T) = set(value)
+
+        private fun set(value: T) {
             state.value = value
             sp.edit().apply { write(value) }.apply()
+        }
+
+        fun toJson(): Any = when (val v = state.value) {
+            is Enum<*> -> v.name
+            is Set<*> -> JSONArray(v)
+            is Float -> v.toDouble()
+            else -> v as Any
+        }
+
+        fun fromJson(value: Any) {
+            parse(value)?.let(::set)
         }
     }
 
@@ -400,6 +522,44 @@ class Settings private constructor(context: Context) {
 
         fun get(context: Context): Settings =
             instance ?: synchronized(this) { instance ?: Settings(context.applicationContext).also { instance = it } }
+
+        private const val INSTALL_ID = "installId"
+
+        /** Pola znaczące coś tylko w tym telefonie (id rozmów, kart SIM, stan aplikacji) – poza plikiem kopii. */
+        private val LOCAL_KEYS = setOf(
+            "pinned", "archived", "muted", "trash", "failedMms", "mmsRetries", "mmsReports", "pendingDelete", "learnedNumbers",
+            "defaultSubId", "lastUpdateCheck", "onboardingDone",
+        )
+
+        /**
+         * Kopia zapasowa Androida przenosi ustawienia na inny telefon, ale numery rozmów i kart SIM
+         * znaczą tam co innego – kosz wskazywałby (i po 30 dniach usuwał) przypadkowe rozmowy.
+         * Znacznik instalacji leży poza kopią, więc jego brak oznacza dane przywrócone.
+         */
+        private fun dropForeignIds(context: Context, sp: SharedPreferences) {
+            val marker = java.io.File(context.noBackupFilesDir, INSTALL_ID)
+            val here = marker.takeIf { it.exists() }?.readText()
+            val saved = sp.getString(INSTALL_ID, null)
+            if (here != null && here == saved) return
+            val restored = if (saved != null) {
+                true
+            } else {
+                // Dane sprzed wprowadzenia znacznika: aktualizacja ma późniejszy czas niż pierwsza instalacja.
+                val info = context.packageManager.getPackageInfo(context.packageName, 0)
+                sp.all.isNotEmpty() && info.firstInstallTime == info.lastUpdateTime
+            }
+            val id = java.util.UUID.randomUUID().toString()
+            val edit = sp.edit().putString(INSTALL_ID, id)
+            if (restored) {
+                listOf("pinned", "archived", "muted", "trash", "drafts", "failedMms", "defaultSubId", "pendingDelete", "learnedNumbers", "mmsRetries", "mmsReports").forEach { edit.remove(it) }
+                // Stary telefon mógł już wysłać zaplanowane – na nowym najpierw pytamy.
+                val scheduled = JSONArray(sp.getString("scheduled", "[]"))
+                for (i in 0 until scheduled.length()) scheduled.getJSONObject(i).put("confirm", true).put("sub", -1)
+                edit.putString("scheduled", scheduled.toString())
+            }
+            edit.commit()
+            marker.writeText(id)
+        }
 
         val DEFAULT_TEMPLATES = listOf(
             tr(R.string.oddzwonie_za_chwile),
@@ -422,6 +582,66 @@ fun canReplyTo(address: String): Boolean {
     if ('@' in a) return true
     if (a.any { it.isLetter() }) return false
     return a.count { it.isDigit() } >= 3
+}
+
+/** Rozmowy z kosza, do których przyszło coś po wyrzuceniu ([trash]: id → czas, [lastMessage]: id → czas ostatniej). */
+fun revivedThreads(trash: Map<Long, Long>, lastMessage: Map<Long, Long>): Set<Long> =
+    trash.filter { (id, at) -> (lastMessage[id] ?: 0L) > at }.keys
+
+/** Rozmowy do trwałego usunięcia: dość długo w koszu i bez nowszych wiadomości. Nieznanych nie ruszamy. */
+fun expiredThreads(trash: Map<Long, Long>, lastMessage: Map<Long, Long>, now: Long, keepMs: Long): Set<Long> =
+    trash.filter { (id, at) -> now - at > keepMs && lastMessage[id]?.let { it <= at } == true }.keys
+
+/** Ten sam nadawca, także gdy jeden numer jest z prefiksem kraju, a drugi bez („600…” i „+48600…”). */
+fun sameAddress(a: String, b: String): Boolean {
+    val named = { s: String -> s.any { it.isLetter() } }
+    if (named(a) || named(b)) return a.trim().equals(b.trim(), ignoreCase = true)
+    val x = normalizeNumber(a)
+    val y = normalizeNumber(b)
+    if (x == y) return true
+    val dx = x.filter { it.isDigit() }.trimStart('0')
+    val dy = y.filter { it.isDigit() }.trimStart('0')
+    // Dwa pełne numery międzynarodowe muszą się zgadzać co do cyfry.
+    if (x.startsWith("+") && y.startsWith("+")) return dx == dy
+    return minOf(dx.length, dy.length) >= 9 && (dx.endsWith(dy) || dy.endsWith(dx))
+}
+
+/**
+ * Wzorzec LIKE dla wyszukiwania. SQLite nie zna wielkości liter spoza ASCII („Ż” i „ż” to dla niego różne znaki),
+ * dlatego taka litera staje się dowolnym znakiem, a dokładne porównanie robi już Kotlin.
+ */
+fun likePattern(query: String): String = buildString {
+    append('%')
+    for (c in query) when {
+        c == '%' || c == '_' || c == '\\' -> append('\\').append(c)
+        c.isLetter() && c.code >= 128 -> append('_')
+        else -> append(c)
+    }
+    append('%')
+}
+
+/** Uczestnicy rozmowy z odebranego MMS: nadawca i pozostali odbiorcy, bez własnego numeru ([own]) i powtórzeń. */
+fun groupParticipants(from: String, to: List<String>, own: Collection<String>): List<String> {
+    if (to.size <= 1) return listOf(from).filter { it.isNotBlank() }
+    val out = ArrayList<String>()
+    (listOf(from) + to).forEach { a ->
+        if (a.isNotBlank() && (a == from || own.none { sameAddress(it, a) }) && out.none { sameAddress(it, a) }) out += a
+    }
+    return out
+}
+
+/**
+ * Stan doręczenia MMS po raporcie [status] od [from]. Przy kilku odbiorcach „dostarczono” dopiero, gdy potwierdzą
+ * wszyscy; pierwsza odmowa przesądza o „nie doręczono”. Zwraca stan do zapisania (null – czekamy) i nowe [reports].
+ */
+fun deliveryOf(id: Long, status: Int, from: String, recipients: List<String>, reports: Set<String>): Pair<Int?, Set<String>> {
+    val others = reports.filterNot { it.startsWith("$id|") }.toSet()
+    // 0x83 (odroczona), 0x85 (nieznany) i 0x86 (przekazana) niczego jeszcze nie rozstrzygają.
+    if (status in setOf(0x80, 0x82, 0x84)) return status to others
+    if (status != 0x81) return null to reports
+    if (recipients.size <= 1) return status to others
+    val mine = reports - others + "$id|${normalizeNumber(from)}"
+    return if (mine.size >= recipients.size) status to others else null to others + mine
 }
 
 /** Numer bez spacji, myślników i nawiasów – do porównań. */

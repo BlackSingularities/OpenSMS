@@ -211,7 +211,7 @@ fun ConversationsScreen(vm: AppViewModel) {
             Row(
                 Modifier
                     .clip(RoundedCornerShape(50))
-                    .background(Color.White)
+                    .background(Palette.Fg)
                     .clickable { vm.push(Screen.Compose()) }
                     .padding(horizontal = if (expanded) 20.dp else 17.dp, vertical = 17.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -286,7 +286,7 @@ private fun Header(vm: AppViewModel, onMenu: () -> Unit) {
             SearchPill(vm, p, Modifier.width(lerp(44.dp, maxWidth, p)))
         }
         Spacer(Modifier.width(8.dp))
-        RoundIcon(Icons.Rounded.MoreVert, tr(R.string.menu), badge = if (vm.updatePending) "1" else null, onClick = onMenu)
+        RoundIcon(Icons.Rounded.MoreVert, tr(R.string.menu), dot = vm.updatePending, onClick = onMenu)
     }
 }
 
@@ -309,7 +309,7 @@ private fun SearchPill(vm: AppViewModel, p: Float, modifier: Modifier) {
             Icon(
                 if (vm.searching) Icons.AutoMirrored.Rounded.ArrowBack else Icons.Rounded.Search,
                 if (vm.searching) tr(R.string.zamknij_wyszukiwanie) else tr(R.string.szukaj),
-                tint = Color.White,
+                tint = Palette.Fg,
                 modifier = Modifier.size(22.dp),
             )
         }
@@ -321,14 +321,14 @@ private fun SearchPill(vm: AppViewModel, p: Float, modifier: Modifier) {
                     onValueChange = { vm.updateQuery(it) },
                     singleLine = true,
                     enabled = vm.searching,
-                    textStyle = TextStyle(color = Color.White, fontSize = 15.sp),
-                    cursorBrush = SolidColor(Color.White),
+                    textStyle = TextStyle(color = Palette.Fg, fontSize = 15.sp),
+                    cursorBrush = SolidColor(Palette.Fg),
                     modifier = Modifier.fillMaxWidth().focusRequester(focus),
                 )
             }
             if (vm.query.isNotEmpty()) {
                 Box(Modifier.size(44.dp).clickable { vm.updateQuery("") }, contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.Close, tr(R.string.wyczysc), tint = Color.White, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Rounded.Close, tr(R.string.wyczysc), tint = Palette.Fg, modifier = Modifier.size(20.dp))
                 }
             } else {
                 Spacer(Modifier.width(16.dp))
@@ -381,6 +381,9 @@ private fun Filters(vm: AppViewModel, modifier: Modifier = Modifier) {
     val pinned = live.count { it.pinned }
     val archived = live.count { it.archived }
     val trashed = vm.conversations.size - live.size
+    // Cyferka na zakładce zawsze znaczy „tyle rozmów z nieprzeczytanymi”, nigdy samą liczbę rozmów.
+    val archivedUnread = live.count { it.archived && it.conv.unread > 0 }
+    val trashedUnread = vm.conversations.count { it.trashed && it.conv.unread > 0 }
     Row(
         modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 5.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -389,8 +392,8 @@ private fun Filters(vm: AppViewModel, modifier: Modifier = Modifier) {
         TabChip(Icons.Rounded.Forum, Filter.ALL.label, vm.filter == Filter.ALL) { vm.filter = Filter.ALL }
         TabChip(Icons.Rounded.MarkChatUnread, Filter.UNREAD.label, vm.filter == Filter.UNREAD, count = unreadThreads) { vm.filter = Filter.UNREAD }
         if (pinned > 0 || vm.filter == Filter.PINNED) TabChip(Icons.Rounded.PushPin, Filter.PINNED.label, vm.filter == Filter.PINNED) { vm.filter = Filter.PINNED }
-        if (archived > 0 || vm.filter == Filter.ARCHIVED) TabChip(Icons.Rounded.Archive, Filter.ARCHIVED.label, vm.filter == Filter.ARCHIVED, count = archived) { vm.filter = Filter.ARCHIVED }
-        if (trashed > 0 || vm.filter == Filter.TRASH) TabChip(Icons.Rounded.Delete, Filter.TRASH.label, vm.filter == Filter.TRASH, count = trashed) { vm.filter = Filter.TRASH }
+        if (archived > 0 || vm.filter == Filter.ARCHIVED) TabChip(Icons.Rounded.Archive, Filter.ARCHIVED.label, vm.filter == Filter.ARCHIVED, count = archivedUnread) { vm.filter = Filter.ARCHIVED }
+        if (trashed > 0 || vm.filter == Filter.TRASH) TabChip(Icons.Rounded.Delete, Filter.TRASH.label, vm.filter == Filter.TRASH, count = trashedUnread) { vm.filter = Filter.TRASH }
     }
 }
 
@@ -402,7 +405,7 @@ private fun SelectionBar(vm: AppViewModel, onDelete: () -> Unit, onBlock: () -> 
     val anyUnread = selected.any { it.conv.unread > 0 }
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         RoundIcon(Icons.Rounded.Close, tr(R.string.anuluj_zaznaczenie), onClick = { vm.selection = emptySet() })
-        Text(ids.size.toString(), fontSize = 22.sp, fontWeight = FontWeight.Black, color = Color.White, modifier = Modifier.padding(start = 14.dp).weight(1f))
+        Text(ids.size.toString(), fontSize = 22.sp, fontWeight = FontWeight.Black, color = Palette.Fg, modifier = Modifier.padding(start = 14.dp).weight(1f))
         if (vm.filter == Filter.TRASH) {
             RoundIcon(Icons.Rounded.RestoreFromTrash, tr(R.string.przywroc), flat = true, onClick = { vm.restoreThreads(ids) })
             RoundIcon(Icons.Rounded.DeleteForever, tr(R.string.usun_na_zawsze), flat = true, tint = Palette.Record, onClick = onDelete)
@@ -457,13 +460,13 @@ private fun SectionLabel(text: String) {
 private fun SearchHit(vm: AppViewModel, m: Message, q: String) {
     val title = vm.titleFor(m.threadId).ifEmpty { m.address }
     Row(
-        Modifier.fillMaxWidth().clickable { vm.openThread(m.threadId, highlight = q) }.padding(horizontal = 16.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth().clickable { vm.openThread(m.threadId, highlight = q, focus = m) }.padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.Top,
     ) {
         Avatar(title, null, size = 40.dp, colored = vm.settings.colorAvatars)
         Column(Modifier.weight(1f).padding(start = 12.dp)) {
             Row {
-                Text(title, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Text(title, color = Palette.Fg, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 Text(formatListTime(m.date, false), color = Palette.TextFaint, fontSize = 12.sp)
             }
             Text(highlight(snippetAround(maybeEmoji(vm, m.body), q), q), color = Palette.TextDim, fontSize = 14.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, lineHeight = 19.sp)
@@ -492,7 +495,7 @@ fun highlight(text: String, q: String) = buildAnnotatedString {
             append(text.substring(start)); break
         }
         append(text.substring(start, i))
-        withStyle(SpanStyle(color = Palette.Ink, background = Color.White, fontWeight = FontWeight.Bold)) { append(text.substring(i, i + q.length)) }
+        withStyle(SpanStyle(color = Palette.Ink, background = Palette.Fg, fontWeight = FontWeight.Bold)) { append(text.substring(i, i + q.length)) }
         start = i + q.length
     }
 }
@@ -520,12 +523,12 @@ private fun SwipeRow(vm: AppViewModel, item: ConversationItem, content: @Composa
             Row(
                 Modifier
                     .matchParentSize()
-                    .background(if (action == SwipeAction.DELETE) Palette.Record else if (armed) Color.White else Palette.PanelHigher)
+                    .background(if (action == SwipeAction.DELETE) Palette.Record else if (armed) Palette.Fg else Palette.PanelHigher)
                     .padding(horizontal = 28.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = if (offset.value > 0) Arrangement.Start else Arrangement.End,
             ) {
-                val tint = if (armed && action != SwipeAction.DELETE) Palette.Ink else Color.White
+                val tint = if (action == SwipeAction.DELETE) Color.White else if (armed) Palette.Ink else Palette.Fg
                 Icon(swipeIcon(action, item), null, tint = tint)
                 Spacer(Modifier.width(8.dp))
                 Text(swipeLabel(action, item), color = tint, fontWeight = FontWeight.Bold, fontSize = 14.sp)
@@ -639,7 +642,7 @@ fun ConversationRow(
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         item.title,
-                        color = Color.White,
+                        color = Palette.Fg,
                         fontSize = 16.sp,
                         fontWeight = if (unread) FontWeight.Black else FontWeight.SemiBold,
                         maxLines = 1,
@@ -651,7 +654,7 @@ fun ConversationRow(
                 }
                 Text(
                     formatListTime(c.date, vm.settings.relativeTimes),
-                    color = if (unread) Color.White else Palette.TextFaint,
+                    color = if (unread) Palette.Fg else Palette.TextFaint,
                     fontSize = 12.sp,
                     fontWeight = if (unread) FontWeight.Bold else FontWeight.Normal,
                     modifier = Modifier.padding(start = 8.dp),
@@ -670,7 +673,7 @@ fun ConversationRow(
                 if (c.error) Icon(Icons.Rounded.Error, tr(R.string.blad_wysylania), tint = Palette.Record, modifier = Modifier.padding(end = 4.dp).size(15.dp))
                 Text(
                     text,
-                    color = if (unread) Color.White else Palette.TextDim,
+                    color = if (unread) Palette.Fg else Palette.TextDim,
                     fontSize = 14.sp,
                     lineHeight = 19.sp,
                     maxLines = 2,
@@ -686,7 +689,7 @@ fun ConversationRow(
                         modifier = Modifier
                             .padding(start = 8.dp)
                             .clip(RoundedCornerShape(50))
-                            .background(Color.White)
+                            .background(Palette.Fg)
                             .padding(horizontal = 7.dp, vertical = 2.dp),
                     )
                 }

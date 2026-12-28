@@ -103,6 +103,14 @@ class MessageStore(context: Context) {
         return (sms + mms).sortedBy { it.date }.takeLast(limit)
     }
 
+    /** Ile wiadomości rozmowy jest od [date] do końca – tyle trzeba wczytać, żeby pokazać tę z wyszukiwania. */
+    fun countSince(threadId: Long, date: Long): Int {
+        fun count(uri: Uri, from: Long) = runCatching {
+            cr.query(uri, arrayOf("_id"), "thread_id = ? AND date >= ?", arrayOf(threadId.toString(), from.toString()), null)?.use { it.count }
+        }.getOrNull() ?: 0
+        return count(Telephony.Sms.CONTENT_URI, date) + count(Telephony.Mms.CONTENT_URI, date / 1000)
+    }
+
     fun message(isMms: Boolean, id: Long): Message? =
         if (isMms) queryMms("_id = ?", arrayOf(id.toString()), null).firstOrNull()
         else querySms("_id = ?", arrayOf(id.toString()), null).firstOrNull()
@@ -117,11 +125,13 @@ class MessageStore(context: Context) {
     /** Wyszukiwanie w treści SMS i w tekstach MMS. */
     fun search(query: String, limit: Int = 200): List<Message> {
         if (query.isBlank()) return emptyList()
-        val like = "%" + query.replace("%", "\\%").replace("_", "\\_") + "%"
-        val sms = querySms("body LIKE ? ESCAPE '\\'", arrayOf(like), "date DESC LIMIT $limit")
+        val like = likePattern(query)
+        // Wzorzec bywa szerszy od zapytania („ż” pasuje do każdego znaku), więc wynik sprawdzamy jeszcze raz.
+        val scan = if (query.all { it.code < 128 }) limit else limit * 20
+        val sms = querySms("body LIKE ? ESCAPE '\\'", arrayOf(like), "date DESC LIMIT $scan").filter { it.body.contains(query, ignoreCase = true) }.take(limit)
         val mmsIds = runCatching {
-            cr.query(Uri.parse("content://mms/part"), arrayOf("mid"), "ct = 'text/plain' AND text LIKE ? ESCAPE '\\'", arrayOf(like), null)?.use { c ->
-                buildList { while (c.moveToNext()) add(c.getLong(0)) }
+            cr.query(Uri.parse("content://mms/part"), arrayOf("mid", "text"), "ct = 'text/plain' AND text LIKE ? ESCAPE '\\'", arrayOf(like), "mid DESC")?.use { c ->
+                buildList { while (c.moveToNext()) if (c.getString(1).orEmpty().contains(query, ignoreCase = true)) add(c.getLong(0)) }
             }
         }.getOrNull().orEmpty().distinct().take(limit)
         val mms = if (mmsIds.isEmpty()) emptyList() else queryMms("_id IN (${mmsIds.joinToString(",")})", null, null)
@@ -172,7 +182,7 @@ class MessageStore(context: Context) {
         runCatching {
             cr.query(
                 Telephony.Mms.CONTENT_URI,
-                arrayOf("_id", "thread_id", "date", "date_sent", "msg_box", "read", "sub", "sub_cs", "m_type", "ct_l", "sub_id", "m_size"),
+                arrayOf("_id", "thread_id", "date", "date_sent", "msg_box", "read", "sub", "sub_cs", "m_type", "ct_l", "sub_id", "m_size", "d_rpt", "st"),
                 selection,
                 args,
                 order,
@@ -199,7 +209,7 @@ class MessageStore(context: Context) {
                             else -> Box.OUTBOX
                         },
                         read = c.getInt(5) == 1,
-                        delivery = Delivery.NONE,
+                        delivery = if (incoming) Delivery.NONE else mmsDelivery(c.getInt(12) == 128, c.getIntOrNull(13) ?: 0),
                         subId = c.getIntOrNull(10) ?: -1,
                         parts = parts,
                         subject = decodeMmsText(c.getString(6), c.getInt(7)).takeIf { it.isNotBlank() },
@@ -258,9 +268,12 @@ class MessageStore(context: Context) {
         runCatching { cr.update(Telephony.Mms.CONTENT_URI, v, "thread_id = ? AND (read = 0 OR seen = 0)", arrayOf(threadId.toString())) }
     }
 
-    fun markUnread(threadId: Long) {
-        val last = messages(threadId, 1).lastOrNull { it.incoming } ?: return
-        runCatching { cr.update(last.uri, ContentValues().apply { put("read", 0) }, null, null) }
+    /** Oznacza ostatnią odebraną wiadomość; false, gdy w rozmowie nie ma żadnej. */
+    fun markUnread(threadId: Long): Boolean {
+        val args = arrayOf(threadId.toString())
+        val last = (querySms("thread_id = ? AND type = 1", args, "date DESC LIMIT 1") + queryMms("thread_id = ? AND msg_box = 1", args, "date DESC LIMIT 1"))
+            .maxByOrNull { it.date } ?: return false
+        return runCatching { cr.update(last.uri, ContentValues().apply { put("read", 0) }, null, null) > 0 }.getOrDefault(false)
     }
 
     fun markAllRead() {
@@ -284,11 +297,11 @@ class MessageStore(context: Context) {
         runCatching { cr.update(uri, ContentValues().apply { put(Telephony.Sms.TYPE, type) }, null, null) }
     }
 
-    fun insertIncomingSms(address: String, body: String, dateSent: Long, subId: Int, read: Boolean = false): Uri? {
+    fun insertIncomingSms(address: String, body: String, dateSent: Long, subId: Int, read: Boolean = false, date: Long = System.currentTimeMillis()): Uri? {
         val v = ContentValues().apply {
             put(Telephony.Sms.ADDRESS, address)
             put(Telephony.Sms.BODY, body)
-            put(Telephony.Sms.DATE, System.currentTimeMillis())
+            put(Telephony.Sms.DATE, date)
             put(Telephony.Sms.DATE_SENT, dateSent)
             put(Telephony.Sms.READ, if (read) 1 else 0)
             put(Telephony.Sms.SEEN, if (read) 1 else 0)
@@ -312,12 +325,47 @@ class MessageStore(context: Context) {
         return runCatching { cr.insert(Telephony.Sms.CONTENT_URI, v) != null }.getOrDefault(false)
     }
 
-    fun smsExists(address: String, body: String, date: Long): Boolean = runCatching {
-        cr.query(Telephony.Sms.CONTENT_URI, arrayOf("_id"), "address = ? AND body = ? AND date = ?", arrayOf(address, body, date.toString()), null)?.use { it.count > 0 }
+    /** Czy użytkownik kiedykolwiek pisał na ten adres. */
+    fun hasSentTo(address: String): Boolean = runCatching {
+        cr.query(Telephony.Sms.Sent.CONTENT_URI, arrayOf("_id"), "address = ? OR address = ?", arrayOf(address, normalizeNumber(address)), null)?.use { it.count > 0 }
     }.getOrNull() ?: false
 
     /** Wszystkie SMS (do kopii zapasowej i statystyk), od najnowszych. */
     fun allSms(): List<Message> = querySms(null, null, "date DESC")
+
+    /** Wiersze pobranych i wysłanych MMS (bez treści) do kopii zapasowej. */
+    fun mmsRows(): List<MmsRow> {
+        val out = ArrayList<MmsRow>()
+        cr.query(
+            Telephony.Mms.CONTENT_URI,
+            arrayOf("_id", "thread_id", "date", "date_sent", "msg_box", "read", "sub", "sub_cs", "m_type", "m_id"),
+            "m_type != $M_NOTIFICATION_IND",
+            null,
+            "date ASC",
+        )?.use { c ->
+            while (c.moveToNext()) {
+                out += MmsRow(
+                    id = c.getLong(0),
+                    threadId = c.getLong(1),
+                    date = c.getLong(2),
+                    dateSent = c.getLong(3),
+                    box = c.getInt(4),
+                    read = c.getInt(5) == 1,
+                    subject = decodeMmsText(c.getString(6), c.getInt(7)).takeIf { it.isNotBlank() },
+                    type = c.getInt(8),
+                    messageId = c.getString(9),
+                )
+            }
+        }
+        return out
+    }
+
+    /** Adresy MMS z ich rolą (nadawca, odbiorca, kopia). */
+    fun mmsAddresses(mmsId: Long): List<Pair<String, Int>> = runCatching {
+        cr.query(Uri.parse("content://mms/$mmsId/addr"), arrayOf("address", "type"), null, null, null)?.use { c ->
+            buildList { while (c.moveToNext()) c.getString(0)?.let { add(it to c.getInt(1)) } }
+        }
+    }.getOrNull().orEmpty()
 
     fun allMmsCount(): Pair<Int, Int> {
         var inbox = 0
@@ -338,6 +386,14 @@ class MessageStore(context: Context) {
         const val M_SEND_REQ = 128
         const val M_NOTIFICATION_IND = 130
         const val M_RETRIEVE_CONF = 132
+
+        /** Stan z raportu MMS (X-Mms-Status): 0x81 – odebrana, 0x80/0x82/0x84 – wygasła, odrzucona, nieobsłużona. */
+        fun mmsDelivery(requested: Boolean, status: Int): Delivery = when {
+            status == 0x81 -> Delivery.DELIVERED
+            status == 0x80 || status == 0x82 || status == 0x84 -> Delivery.FAILED
+            requested -> Delivery.PENDING
+            else -> Delivery.NONE
+        }
 
         fun smsBox(type: Int): Box = when (type) {
             Telephony.Sms.MESSAGE_TYPE_INBOX -> Box.INBOX

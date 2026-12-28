@@ -17,6 +17,9 @@ import com.blacksingularities.opensms.data.Attachment
 import com.blacksingularities.opensms.data.MessageStore
 import com.blacksingularities.opensms.data.Settings
 import com.blacksingularities.opensms.data.Sims
+import com.blacksingularities.opensms.sms.MessageSender
+import com.blacksingularities.opensms.sms.NotSentException
+import com.blacksingularities.opensms.notify.Notifier
 import java.io.ByteArrayOutputStream
 import java.io.File
 
@@ -35,6 +38,7 @@ object MmsSender {
         attachments: List<Attachment>,
         subId: Int,
         subject: String?,
+        scheduled: Boolean = false,
     ): Long {
         val settings = Settings.get(context)
         val limit = settings.mmsLimit.bytes
@@ -57,23 +61,50 @@ object MmsSender {
             parts = parts,
             read = true,
             subId = subId,
+            deliveryReport = settings.deliveryReports,
         ) ?: error(tr(R.string.nie_mozna_zapisac_mms))
-        dispatch(context, mmsUri, transactionId, recipients, subject, parts, subId)
+        try {
+            dispatch(context, mmsUri, transactionId, recipients, subject, parts, subId, scheduled)
+        } catch (e: Exception) {
+            markFailed(context, mmsUri)
+            throw NotSentException(threadId, e)
+        }
         return threadId
     }
 
-    /** Ponowna wysyłka MMS zapisanego w bazie. */
+    /** Kolejna próba z alarmu [MmsRetry]. */
+    internal fun resendAutomatically(context: Context, mmsId: Long) {
+        val uri = Uri.parse("content://mms/$mmsId")
+        val e = runCatching { resend(context, mmsId) }.exceptionOrNull() ?: return
+        if (MmsRetry.schedule(context, MmsRetry.SEND, mmsId)) {
+            // Błąd zgłoszony od razu oznaczył wiadomość jako nieudaną, a ona wciąż czeka na kolejną próbę.
+            val s = Settings.get(context)
+            s.failedMms = s.failedMms - mmsId.toString()
+        } else {
+            markFailed(context, uri)
+            Notifier.showFailed(context, uri, e.message ?: tr(R.string.nie_udalo_sie_wyslac))
+        }
+    }
+
+    /** Ponowna wysyłka MMS zapisanego w bazie (z ręki – licznik prób zaczyna się od nowa). */
     fun retry(context: Context, mmsId: Long) {
+        MmsRetry.clear(context, MmsRetry.SEND, mmsId)
+        resend(context, mmsId)
+    }
+
+    private fun resend(context: Context, mmsId: Long) {
         val s = Settings.get(context)
         s.failedMms = s.failedMms - mmsId.toString()
         val uri = Uri.parse("content://mms/$mmsId")
         val cr = context.contentResolver
         var subject: String? = null
         var subId = -1
-        cr.query(uri, arrayOf("sub", "sub_cs", "sub_id"), null, null, null)?.use { c ->
+        var savedTid: String? = null
+        cr.query(uri, arrayOf("sub", "sub_cs", "sub_id", "tr_id"), null, null, null)?.use { c ->
             if (c.moveToFirst()) {
                 subject = MessageStore.decodeMmsText(c.getString(0), c.getInt(1)).takeIf { it.isNotBlank() }
                 subId = c.getInt(2)
+                savedTid = c.getString(3)
             }
         }
         val to = ArrayList<String>()
@@ -81,9 +112,15 @@ object MmsSender {
             while (c.moveToNext()) if (c.getInt(1) == MessageStore.ADDR_TO) c.getString(0)?.let(to::add)
         }
         val parts = MmsPersister.readParts(context, mmsId)
-        cr.update(uri, ContentValues().apply { put("msg_box", Telephony.Mms.MESSAGE_BOX_OUTBOX) }, null, null)
-        val tid = "T" + java.lang.Long.toHexString(System.currentTimeMillis())
-        dispatch(context, uri, tid, to, subject, parts, subId)
+        cr.update(uri, ContentValues().apply { put("msg_box", Telephony.Mms.MESSAGE_BOX_OUTBOX); put("d_rpt", if (s.deliveryReports) 128 else 129) }, null, null)
+        // Ten sam numer transakcji pozwala centrum MMS rozpoznać powtórkę tej samej wiadomości.
+        val tid = savedTid?.takeIf { it.isNotBlank() } ?: ("T" + java.lang.Long.toHexString(System.currentTimeMillis()))
+        try {
+            dispatch(context, uri, tid, to, subject, parts, subId)
+        } catch (e: Exception) {
+            markFailed(context, uri)
+            throw e
+        }
     }
 
     private fun dispatch(
@@ -94,6 +131,7 @@ object MmsSender {
         subject: String?,
         parts: List<Pdu.Part>,
         subId: Int,
+        scheduled: Boolean = false,
     ) {
         val pdu = Pdu.encodeSendReq(transactionId, to, subject, parts, Settings.get(context).deliveryReports)
         val dir = File(context.cacheDir, "mms").apply { mkdirs() }
@@ -104,6 +142,7 @@ object MmsSender {
             .setAction(ACTION_MMS_SENT)
             .setData(mmsUri)
             .putExtra(EXTRA_FILE, file.absolutePath)
+            .putExtra(MessageSender.EXTRA_SCHEDULED, scheduled)
         val pending = PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
         try {
             Sims.smsManager(context, subId).sendMultimediaMessage(context, contentUri, null, null, pending)
@@ -122,31 +161,101 @@ object MmsSender {
         runCatching { context.contentResolver.update(mmsUri, ContentValues().apply { put("msg_box", Telephony.Mms.MESSAGE_BOX_OUTBOX) }, null, null) }
     }
 
-    /** Części MMS: SMIL, tekst i załączniki (zdjęcia zmniejszone do limitu). */
-    fun buildParts(context: Context, text: String, attachments: List<Attachment>, limit: Int): List<Pdu.Part> {
-        val media = ArrayList<Pdu.Part>()
-        val textBytes = text.toByteArray(Charsets.UTF_8)
-        // Zapas na nagłówki PDU i SMIL.
-        var budget = limit - textBytes.size - 4096
-        val images = attachments.count { it.mime.startsWith("image/") && it.mime != "image/gif" }
-        attachments.forEachIndexed { i, a ->
-            val isImage = a.mime.startsWith("image/") && a.mime != "image/gif"
-            val raw: ByteArray
-            val mime: String
-            var name = sanitizeName(a.name, i)
-            if (isImage) {
-                val share = (budget / images.coerceAtLeast(1)).coerceAtLeast(40 * 1024)
-                raw = compressImage(context, a.uri, share)
-                mime = "image/jpeg"
-                name = name.substringBeforeLast('.') + ".jpg"
-            } else {
-                raw = context.contentResolver.openInputStream(a.uri)?.use { it.readBytes() } ?: error(tr(R.string.nie_mozna_odczytac_zalacznika))
-                mime = a.mime
-                if (raw.size > budget + 4096) error(tr(R.string.zalacznik_1_jest_za_duzy, a.name, raw.size / 1024))
+    /** Gotowe do wysłania załączniki zaplanowanych wiadomości. */
+    private fun scheduledDir(context: Context) = File(context.filesDir, "scheduled")
+
+    /** Kopiuje i zmniejsza załączniki przy planowaniu: dostęp do wybranych plików wygasa, a wysyłka o czasie ma mało czasu. */
+    fun prepare(context: Context, id: Long, text: String, attachments: List<Attachment>, limit: Int): List<Attachment> {
+        if (attachments.isEmpty()) return emptyList()
+        val dir = File(scheduledDir(context), id.toString()).apply { mkdirs() }
+        try {
+            // Podpis dokleja się dopiero przy wysyłce, a zapas chroni przed ponownym zmniejszaniem o czasie.
+            val reserve = Settings.get(context).signature.toByteArray(Charsets.UTF_8).size + 1024
+            return fitAttachments(context, text, attachments, limit - reserve).mapIndexed { i, p ->
+                val file = File(dir, "$i-${p.name}")
+                file.writeBytes(p.data)
+                Attachment(Uri.fromFile(file), p.contentType, p.name ?: file.name)
             }
-            budget -= raw.size
-            media += Pdu.Part(mime, raw, name = name, contentId = name, contentLocation = name)
+        } catch (e: Exception) {
+            dir.deleteRecursively()
+            throw e
         }
+    }
+
+    fun dropPrepared(context: Context, id: Long) {
+        File(scheduledDir(context), id.toString()).deleteRecursively()
+    }
+
+    /** Pliki zaplanowanych wiadomości, których już nie ma na liście (np. po przerwanej edycji). */
+    fun cleanupPrepared(context: Context, keep: Set<Long>) {
+        val limit = System.currentTimeMillis() - 24 * 3600_000L
+        scheduledDir(context).listFiles()?.filter { it.name.toLongOrNull() !in keep && it.lastModified() < limit }?.forEach { it.deleteRecursively() }
+    }
+
+    private fun isPrepared(context: Context, uri: Uri): Boolean =
+        uri.scheme == "file" && uri.path?.let { File(it).canonicalPath.startsWith(scheduledDir(context).canonicalPath + File.separator) } == true
+
+    private fun read(context: Context, uri: Uri): ByteArray =
+        context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error(tr(R.string.nie_mozna_odczytac_zalacznika))
+
+    private fun size(context: Context, uri: Uri): Long =
+        runCatching { context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } }.getOrNull() ?: -1L
+
+    /** Załączniki zmniejszone tak, żeby razem z tekstem zmieściły się w [limit]. */
+    private fun fitAttachments(context: Context, text: String, attachments: List<Attachment>, limit: Int): List<Pdu.Part> {
+        // Zapas na nagłówki PDU i SMIL.
+        val budget = limit - text.toByteArray(Charsets.UTF_8).size - 4096
+        fun isImage(a: Attachment) = a.mime.startsWith("image/") && a.mime != "image/gif"
+        fun isVideo(a: Attachment) = a.mime.startsWith("video/")
+        fun tooBig(a: Attachment, bytes: Long): Nothing = error(tr(R.string.zalacznik_1_jest_za_duzy, a.name, bytes / 1024))
+        // Pliki, których nie da się zmniejszyć, zajmują miejsce jako pierwsze.
+        var left = budget
+        val fixed = attachments.map { a ->
+            if (isImage(a) || isVideo(a)) return@map null
+            size(context, a.uri).let { if (it > budget) tooBig(a, it) }
+            read(context, a.uri).also { left -= it.size; if (left < 0) tooBig(a, it.size.toLong()) }
+        }
+        // Resztą dzielą się zdjęcia i filmy; film dostaje czterokrotnie więcej niż zdjęcie.
+        var weight = attachments.sumOf { a -> if (isVideo(a)) VIDEO_WEIGHT else if (isImage(a)) 1 else 0 }
+        return attachments.mapIndexed { i, a ->
+            var name = sanitizeName(a.name, i)
+            var mime = a.mime
+            val w = if (isVideo(a)) VIDEO_WEIGHT else if (isImage(a)) 1 else 0
+            val share = if (w == 0) 0 else (left.toLong() * w / weight).toInt()
+            val known = if (w == 0) -1L else size(context, a.uri)
+            val data = fixed[i] ?: when {
+                // Już zmniejszone przy planowaniu – drugie przekodowanie tylko psułoby jakość.
+                isPrepared(context, a.uri) && known in 1..share -> read(context, a.uri)
+                isVideo(a) -> if (known in 1..share && a.mime in setOf("video/mp4", "video/3gpp")) {
+                    read(context, a.uri)
+                } else {
+                    mime = "video/mp4"
+                    name = name.substringBeforeLast('.') + ".mp4"
+                    VideoShrinker.shrink(context, a.uri, share)
+                }
+                else -> {
+                    mime = "image/jpeg"
+                    name = name.substringBeforeLast('.') + ".jpg"
+                    if (share < MIN_IMAGE) tooBig(a, known.coerceAtLeast(0))
+                    compressImage(context, a.uri, share)
+                }
+            }
+            // Niewykorzystane miejsce przechodzi na następne załączniki.
+            if (w > 0) {
+                left -= data.size
+                weight -= w
+            }
+            Pdu.Part(mime, data, name = name, contentId = name, contentLocation = name)
+        }
+    }
+
+    private const val VIDEO_WEIGHT = 4
+    private const val MIN_IMAGE = 8 * 1024
+
+    /** Części MMS: SMIL, tekst i załączniki (zdjęcia i filmy zmniejszone do limitu). */
+    fun buildParts(context: Context, text: String, attachments: List<Attachment>, limit: Int): List<Pdu.Part> {
+        val media = fitAttachments(context, text, attachments, limit)
+        val textBytes = text.toByteArray(Charsets.UTF_8)
         val out = ArrayList<Pdu.Part>()
         val textPart = if (text.isNotEmpty()) Pdu.Part("text/plain", textBytes, name = "text_0.txt", contentId = "text_0.txt", contentLocation = "text_0.txt", charset = 106) else null
         out += Pdu.Part("application/smil", smil(media, textPart).toByteArray(Charsets.UTF_8), name = "smil.xml", contentId = "smil", contentLocation = "smil.xml")

@@ -9,6 +9,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.ContactsContract
@@ -52,7 +53,6 @@ import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Archive
-import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Check
@@ -60,7 +60,10 @@ import androidx.compose.material.icons.rounded.ContactPage
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Error
+import androidx.compose.material.icons.rounded.Sms
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.Key
@@ -146,6 +149,12 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import com.blacksingularities.opensms.util.Reactions
+import com.blacksingularities.opensms.notify.Notifier
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.MusicOff
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
@@ -183,6 +192,8 @@ fun ThreadScreen(vm: AppViewModel, s: Screen.Thread) {
     // Zaznaczone wiadomości mogły zniknąć (usunięcie, nowa strona) – trzymamy tylko istniejące.
     LaunchedEffect(messages) { picked = picked.filter { k -> messages.any { it.key == k } }.toSet() }
     BackHandler(enabled = selecting) { picked = emptySet() }
+    DisposableEffect(s.threadId) { onDispose { AudioPlayer.stop() } }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { AudioPlayer.pause() }
     val listState = rememberLazyListState()
     val haptic = LocalHapticFeedback.current
 
@@ -205,10 +216,11 @@ fun ThreadScreen(vm: AppViewModel, s: Screen.Thread) {
     LaunchedEffect(messages.lastOrNull()?.key) {
         if (listState.firstVisibleItemIndex <= 2) listState.animateScrollToItem(0)
     }
-    // Przejście z wyszukiwania: przewiń do pierwszej pasującej wiadomości.
-    LaunchedEffect(s.highlight, messages.isNotEmpty()) {
-        val q = s.highlight ?: return@LaunchedEffect
-        val i = reversed.indexOfFirst { it.body.contains(q, ignoreCase = true) }
+    // Przejście z wyszukiwania: przewiń do wybranej wiadomości (reakcja jest ukryta – wtedy do jej okolicy).
+    LaunchedEffect(s.focus, messages.isNotEmpty()) {
+        val focus = s.focus ?: return@LaunchedEffect
+        val date = messages.firstOrNull { it.key == focus }?.date ?: return@LaunchedEffect
+        val i = reversed.indexOfFirst { it.key == focus }.takeIf { it >= 0 } ?: reversed.indexOfFirst { it.date <= date }
         if (i >= 0) listState.scrollToItem(i)
     }
 
@@ -221,7 +233,7 @@ fun ThreadScreen(vm: AppViewModel, s: Screen.Thread) {
                 RoundIcon(Icons.Rounded.Close, tr(R.string.anuluj_zaznaczenie), flat = true, onClick = { picked = emptySet() })
                 Text(
                     tr(R.string.zaznaczono_1, picked.size),
-                    color = Color.White,
+                    color = Palette.Fg,
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f).padding(start = 8.dp),
@@ -253,7 +265,7 @@ fun ThreadScreen(vm: AppViewModel, s: Screen.Thread) {
             ) {
                 Avatar(title, contact?.photo, size = 40.dp, group = !single, colored = vm.settings.colorAvatars)
                 Column(Modifier.padding(start = 10.dp)) {
-                    Text(title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(title, color = Palette.Fg, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
                         when {
                             !single -> plural(s.addresses.size, tr(R.string.osoba), tr(R.string.osoby), tr(R.string.osob))
@@ -375,19 +387,7 @@ fun ThreadScreen(vm: AppViewModel, s: Screen.Thread) {
                 } else {
                     ActionRow(Icons.Rounded.PersonAdd, tr(R.string.dodaj_do_kontaktow)) {
                         menu = false
-                        // Nie każda aplikacja kontaktów obsługuje „dodaj lub edytuj” (np. OpenDial przyjmuje
-                        // tylko „dodaj”), więc próbujemy kolejno, a gdy nic nie odpowie – mówimy o tym.
-                        val phone = s.addresses[0]
-                        val tries = listOf(
-                            Intent(Intent.ACTION_INSERT_OR_EDIT).setType(ContactsContract.Contacts.CONTENT_ITEM_TYPE),
-                            Intent(Intent.ACTION_INSERT, ContactsContract.Contacts.CONTENT_URI),
-                        )
-                        val opened = tries.any { i ->
-                            runCatching {
-                                context.startActivity(i.putExtra(ContactsContract.Intents.Insert.PHONE, phone))
-                            }.isSuccess
-                        }
-                        if (!opened) vm.toast = tr(R.string.brak_aplikacji_kontaktow)
+                        addToContacts(context, vm, s.addresses[0])
                     }
                 }
             }
@@ -397,6 +397,16 @@ fun ThreadScreen(vm: AppViewModel, s: Screen.Thread) {
             }
             ActionRow(if (muted) Icons.Rounded.Notifications else Icons.Rounded.NotificationsOff, if (muted) tr(R.string.wlacz_powiadomienia) else tr(R.string.wycisz_powiadomienia)) {
                 menu = false; vm.toggleMute(threadId)
+            }
+            val ownSound = remember { Notifier.soundChannel(context, threadId) != null }
+            ActionRow(Icons.Rounded.MusicNote, tr(R.string.dzwiek_rozmowy), tr(R.string.dzwiek_rozmowy_opis)) {
+                menu = false
+                openSoundSettings(context, vm, threadId, title)
+            }
+            if (ownSound) ActionRow(Icons.Rounded.MusicOff, tr(R.string.dzwiek_domyslny)) {
+                menu = false
+                Notifier.dropSoundChannel(context, threadId)
+                vm.toast = tr(R.string.dzwiek_domyslny_przywrocony)
             }
             ActionRow(if (archived) Icons.Rounded.Unarchive else Icons.Rounded.Archive, if (archived) tr(R.string.przywroc_z_archiwum) else tr(R.string.archiwizuj)) {
                 menu = false; vm.archive(setOf(threadId), !archived); if (!archived) vm.back()
@@ -413,7 +423,7 @@ fun ThreadScreen(vm: AppViewModel, s: Screen.Thread) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     Avatar(c?.name ?: a, c?.photo, size = 40.dp, colored = vm.settings.colorAvatars)
                     Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                        Text(c?.name ?: formatNumber(a), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text(c?.name ?: formatNumber(a), color = Palette.Fg, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                         Text(formatNumber(a), color = Palette.TextDim, fontSize = 12.sp)
                     }
                     RoundIcon(Icons.Rounded.ContentCopy, tr(R.string.kopiuj_numer), size = 36.dp, flat = true, onClick = { MediaActions.copy(context, a, tr(R.string.numer)); vm.toast = tr(R.string.skopiowano_numer) })
@@ -483,6 +493,60 @@ fun ThreadScreen(vm: AppViewModel, s: Screen.Thread) {
     }
 }
 
+/**
+ * Nie każda aplikacja kontaktów obsługuje „dodaj lub edytuj” (np. OpenDial przyjmuje tylko „dodaj”),
+ * więc próbujemy kolejno, a gdy nic nie odpowie – mówimy o tym.
+ */
+private fun addToContacts(context: Context, vm: AppViewModel, phone: String) {
+    val tries = listOf(
+        Intent(Intent.ACTION_INSERT_OR_EDIT).setType(ContactsContract.Contacts.CONTENT_ITEM_TYPE),
+        Intent(Intent.ACTION_INSERT, ContactsContract.Contacts.CONTENT_URI),
+    )
+    val opened = tries.any { i ->
+        runCatching { context.startActivity(i.putExtra(ContactsContract.Intents.Insert.PHONE, phone)) }.isSuccess
+    }
+    if (!opened) vm.toast = tr(R.string.brak_aplikacji_kontaktow)
+}
+
+/**
+ * Menu numeru, e-maila albo linku z treści wiadomości: najpierw wybór, dopiero potem dzwonienie
+ * czy przeglądarka. Przy linku widać cały adres, zanim się go otworzy.
+ */
+@Composable
+private fun LinkMenu(vm: AppViewModel, url: String, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    fun open(intent: Intent) {
+        onDismiss()
+        runCatching { context.startActivity(intent) }.onFailure { vm.toast = tr(R.string.brak_aplikacji_do_otwarcia) }
+    }
+    fun copy(value: String, label: String, done: String) {
+        onDismiss()
+        MediaActions.copy(context, value, label)
+        vm.toast = done
+    }
+    val value = url.removePrefix("tel:").removePrefix("mailto:")
+    ActionSheet(title = if (url.startsWith("tel:")) formatNumber(value) else value, onDismiss = onDismiss) {
+        when {
+            url.startsWith("tel:") -> {
+                ActionRow(Icons.Rounded.ContentCopy, tr(R.string.kopiuj_numer)) { copy(value, tr(R.string.numer), tr(R.string.skopiowano_numer)) }
+                ActionRow(Icons.Rounded.Call, tr(R.string.zadzwon)) { open(Intent(Intent.ACTION_DIAL, Uri.parse(url))) }
+                ActionRow(Icons.Rounded.Sms, tr(R.string.napisz_sms)) { onDismiss(); vm.openAddresses(listOf(value)) }
+                if (!Contacts.isKnown(context, value)) {
+                    ActionRow(Icons.Rounded.PersonAdd, tr(R.string.dodaj_do_kontaktow)) { onDismiss(); addToContacts(context, vm, value) }
+                }
+            }
+            url.startsWith("mailto:") -> {
+                ActionRow(Icons.Rounded.ContentCopy, tr(R.string.kopiuj_email)) { copy(value, tr(R.string.adres_email), tr(R.string.skopiowano)) }
+                ActionRow(Icons.Rounded.Email, tr(R.string.napisz_email)) { open(Intent(Intent.ACTION_SENDTO, Uri.parse(url))) }
+            }
+            else -> {
+                ActionRow(Icons.Rounded.ContentCopy, tr(R.string.kopiuj_link)) { copy(value, tr(R.string.odnosnik), tr(R.string.skopiowano)) }
+                ActionRow(Icons.AutoMirrored.Rounded.OpenInNew, tr(R.string.otworz_link)) { open(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+            }
+        }
+    }
+}
+
 /** Nadawca alfanumeryczny – odpowiedź nie ma dokąd trafić, więc zamiast pola tekstowego jest wyjaśnienie. */
 @Composable
 private fun NoReplyNote(addresses: List<String>) {
@@ -509,7 +573,7 @@ internal fun BottomNotice(icon: ImageVector, title: String, text: String) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(icon, null, tint = Palette.TextDim, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
-            Text(title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Text(title, color = Palette.Fg, fontSize = 14.sp, fontWeight = FontWeight.Bold)
         }
         Text(
             text,
@@ -534,9 +598,9 @@ internal fun ZoomIndicator(visible: Boolean, zoom: Float, modifier: Modifier, on
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.Rounded.ZoomIn, null, tint = Color.White, modifier = Modifier.size(15.dp))
+            Icon(Icons.Rounded.ZoomIn, null, tint = Palette.Fg, modifier = Modifier.size(15.dp))
             Spacer(Modifier.width(6.dp))
-            Text("${(zoom * 100).roundToInt()}%", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Text("${(zoom * 100).roundToInt()}%", color = Palette.Fg, fontSize = 13.sp, fontWeight = FontWeight.Bold)
             if (zoom != 1f) {
                 Text("  ·  " + tr(R.string.dotknij_100), color = Palette.TextDim, fontSize = 12.sp)
             }
@@ -627,13 +691,15 @@ private fun MessageBubble(
         if (vm.settings.haptics) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         copied = code
     }
+    var link by remember { mutableStateOf<String?>(null) }
+    link?.let { LinkMenu(vm, it) { link = null } }
     val onCode: (String) -> Unit = { if (selecting) onToggle() else copyCode(it) }
 
     Row(
         Modifier
             .fillMaxWidth()
             .padding(top = if (groupedWithNewer) style.dp(style.spacing.joined) else style.dp(style.spacing.gap))
-            .background(if (isPicked) Color.White.copy(alpha = 0.10f) else Color.Transparent, RoundedCornerShape(14.dp))
+            .background(if (isPicked) Palette.Fg.copy(alpha = 0.10f) else Color.Transparent, RoundedCornerShape(14.dp))
             .then(
                 if (selecting) {
                     Modifier
@@ -650,7 +716,7 @@ private fun MessageBubble(
             Icon(
                 if (isPicked) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
                 null,
-                tint = if (isPicked) Color.White else Palette.TextFaint,
+                tint = if (isPicked) Palette.Fg else Palette.TextFaint,
                 modifier = Modifier.align(Alignment.CenterVertically).padding(start = 4.dp, end = 8.dp).size(22.dp),
             )
             if (out) Spacer(Modifier.weight(1f))
@@ -714,7 +780,7 @@ private fun MessageBubble(
                 }
                 if (body.isNotEmpty()) {
                     CodeAwareText(
-                        text = linkify(body, highlight, colors, codes, copied, onCode),
+                        text = linkify(body, highlight, colors, codes, copied, onCode) { if (selecting) onToggle() else link = it },
                         codes = codes,
                         copied = copied,
                         style = style,
@@ -751,7 +817,7 @@ private fun ReactionChips(reactions: List<Reactions.Pick>, style: MessageStyle) 
                 Modifier
                     .clip(RoundedCornerShape(50))
                     .background(Palette.PanelHigher)
-                    .then(if (mine) Modifier.border(1.dp, Color.White.copy(alpha = 0.5f), RoundedCornerShape(50)) else Modifier)
+                    .then(if (mine) Modifier.border(1.dp, Palette.Fg.copy(alpha = 0.5f), RoundedCornerShape(50)) else Modifier)
                     .padding(horizontal = 7.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -860,7 +926,7 @@ private fun PreviewCodeBubble(style: MessageStyle, max: Dp) {
                 val codes = remember(text) { OneTimeCode.findAll(text) }
                 val copiedCode = codes.firstOrNull()?.code.takeIf { copied }
                 CodeAwareText(
-                    text = linkify(text, null, c, codes, copiedCode) { copied = true },
+                    text = linkify(text, null, c, codes, copiedCode, onCode = { copied = true }),
                     codes = codes,
                     copied = copiedCode,
                     style = style,
@@ -928,12 +994,26 @@ private fun PreviewTime(style: MessageStyle, time: String, out: Boolean) {
     )
 }
 
+/** Kanał powiadomień rozmowy w ustawieniach systemu – tam wybiera się dźwięk, wibrację i ważność. */
+private fun openSoundSettings(context: Context, vm: AppViewModel, threadId: Long, title: String) {
+    val channel = Notifier.createSoundChannel(context, threadId, title)
+    runCatching {
+        context.startActivity(
+            Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+                .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, channel!!.id),
+        )
+    }.onFailure { vm.toast = tr(R.string.brak_aplikacji_do_otwarcia) }
+}
+
 @Composable
 private fun StatusLine(vm: AppViewModel, m: Message, full: Boolean, style: MessageStyle) {
     val sim = if (vm.settings.showSimBadge && vm.sims.size > 1) vm.sims.firstOrNull { it.subId == m.subId }?.let { "SIM ${it.slot + 1}" } else null
+    val retryAt = vm.retryAt(m)
     val (text, color) = when {
         m.incoming -> formatTime(m.date) to Palette.TextFaint
         m.box == MsgBox.FAILED -> tr(R.string.nie_wyslano_dotknij_aby_ponowic) to Palette.Record
+        m.box == MsgBox.OUTBOX && retryAt != null -> tr(R.string.brak_sieci_ponowie_o_1, formatTime(retryAt)) to Palette.TextDim
         m.box == MsgBox.OUTBOX && vm.isFailedOrStuck(m) -> tr(R.string.wysylanie_trwa_dlugo_przytrzymaj_aby) to Palette.Record
         m.box == MsgBox.OUTBOX -> tr(R.string.wysylanie_2) to Palette.TextFaint
         !full -> formatTime(m.date) to Palette.TextFaint
@@ -963,7 +1043,10 @@ private fun PendingMms(vm: AppViewModel, m: Message, colors: BubbleColors) {
         Column(Modifier.padding(horizontal = 12.dp)) {
             Text(tr(R.string.wiadomosc_mms), color = ink, fontWeight = FontWeight.Bold, fontSize = 14.sp)
             Text(
-                if (downloading) tr(R.string.pobieranie) else listOfNotNull(m.sizeBytes.takeIf { it > 0 }?.let(::formatSize), tr(R.string.dotknij_aby_pobrac)).joinToString(" · "),
+                if (downloading) tr(R.string.pobieranie) else listOfNotNull(
+                    m.sizeBytes.takeIf { it > 0 }?.let(::formatSize),
+                    vm.retryAt(m)?.let { tr(R.string.ponowie_o_1, formatTime(it)) } ?: tr(R.string.dotknij_aby_pobrac),
+                ).joinToString(" · "),
                 color = ink.copy(alpha = 0.7f),
                 fontSize = 12.sp,
             )
@@ -991,7 +1074,7 @@ private fun MediaPart(vm: AppViewModel, m: Message, part: MmsPart, style: Messag
                 if (bmp != null) {
                     Image(bmp.asImageBitmap(), part.name, contentScale = ContentScale.Fit, modifier = Modifier.widthIn(max = maxWidth - 6.dp))
                 } else {
-                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(24.dp))
+                    CircularProgressIndicator(color = Palette.Fg, strokeWidth = 2.dp, modifier = Modifier.size(24.dp))
                 }
                 if (part.isVideo) {
                     Box(Modifier.size(52.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.6f)), contentAlignment = Alignment.Center) {
@@ -1000,6 +1083,10 @@ private fun MediaPart(vm: AppViewModel, m: Message, part: MmsPart, style: Messag
                 }
             }
         }
+        part.isAudio -> AudioBar(part.uri, colors.content, context = context, onError = {
+            // Rzadki format, którego telefon nie odtwarza – może poradzi sobie inna aplikacja.
+            runCatching { MediaActions.open(context, part.uri, part.contentType, part.name) }.onFailure { vm.toast = it.message }
+        })
         else -> {
             // Kolory ze skina dymka, nie z kierunku wiadomości – inaczej np. „Bez dymków” daje czerń na czerni.
             val ink = colors.content
@@ -1017,7 +1104,6 @@ private fun MediaPart(vm: AppViewModel, m: Message, part: MmsPart, style: Messag
             ) {
                 Icon(
                     when {
-                        part.isAudio -> Icons.Rounded.AudioFile
                         part.isVcard -> Icons.Rounded.ContactPage
                         else -> Icons.AutoMirrored.Rounded.InsertDriveFile
                     },
@@ -1028,7 +1114,6 @@ private fun MediaPart(vm: AppViewModel, m: Message, part: MmsPart, style: Messag
                 Column(Modifier.padding(start = 10.dp).widthIn(max = (maxWidth - 70.dp).coerceAtLeast(100.dp))) {
                     Text(
                         when {
-                            part.isAudio -> tr(R.string.nagranie)
                             part.isVcard -> tr(R.string.wizytowka)
                             else -> tr(R.string.plik)
                         },
@@ -1051,6 +1136,7 @@ private fun linkify(
     codes: List<OneTimeCode.Found> = emptyList(),
     copied: String? = null,
     onCode: (String) -> Unit = {},
+    onLink: (String) -> Unit = {},
 ): AnnotatedString {
     val dark = colors.lightBackground
     data class Span(val start: Int, val end: Int, val url: String)
@@ -1086,7 +1172,7 @@ private fun linkify(
         var pos = 0
         for (sp in spans) {
             append(text.substring(pos, sp.start))
-            withLink(LinkAnnotation.Url(sp.url, styles)) { append(text.substring(sp.start, sp.end)) }
+            withLink(LinkAnnotation.Clickable("link", styles) { onLink(sp.url) }) { append(text.substring(sp.start, sp.end)) }
             pos = sp.end
         }
         append(text.substring(pos))
@@ -1150,7 +1236,7 @@ private fun MessageActions(
         codes.forEach { code ->
             ActionRow(Icons.Rounded.Key, tr(R.string.kopiuj_kod_1, code)) { onDismiss(); MediaActions.copy(context, code, tr(R.string.kod)); vm.toast = tr(R.string.skopiowano_kod) }
         }
-        if (m.box == MsgBox.FAILED || vm.isFailedOrStuck(m)) {
+        if (m.box == MsgBox.FAILED || vm.isFailedOrStuck(m) || (!m.incoming && vm.retryAt(m) != null)) {
             ActionRow(Icons.Rounded.Refresh, tr(R.string.wyslij_ponownie)) { onDismiss(); vm.retry(m) }
         }
         ActionRow(Icons.AutoMirrored.Rounded.Shortcut, tr(R.string.przekaz_dalej)) {

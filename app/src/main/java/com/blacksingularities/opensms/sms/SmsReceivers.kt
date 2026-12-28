@@ -39,18 +39,24 @@ internal fun BroadcastReceiver.async(block: suspend () -> Unit) {
     }
 }
 
-/** Filtr: zwraca powód blokady albo null. */
-internal fun blockReason(context: Context, address: String, body: String): String? {
+/** Powód zatrzymania; [spam] – tylko podejrzenie filtra, a nie wybór użytkownika. */
+internal data class BlockVerdict(val reason: String, val spam: Boolean = false)
+
+/** Filtr: zwraca powód blokady albo null. [checkSpam] = false dla MMS, których po zatrzymaniu nie da się odzyskać. */
+internal fun blockReason(context: Context, address: String, body: String, checkSpam: Boolean = true): BlockVerdict? {
     val s = Settings.get(context)
-    if (s.isBlockedNumber(address)) return tr(R.string.zablokowany_numer)
-    s.blockedKeywordIn(body)?.let { return tr(R.string.slowo_kluczowe_1, it) }
+    if (s.isBlockedNumber(address)) return BlockVerdict(tr(R.string.zablokowany_numer))
+    s.blockedKeywordIn(body)?.let { return BlockVerdict(tr(R.string.slowo_kluczowe_1, it)) }
     val known = Contacts.isKnown(context, address)
-    if (s.blockUnknown && !known) return tr(R.string.nieznany_nadawca)
-    if (s.spamFilter && !known && SpamFilter.isSpam(body)) return tr(R.string.podejrzenie_spamu)
+    // Bez dostępu do kontaktów każdy byłby „nieznany” – wtedy ta blokada nie działa.
+    if (s.blockUnknown && !known && Contacts.hasPermission(context)) return BlockVerdict(tr(R.string.nieznany_nadawca))
     val systemBlocked = runCatching {
         android.provider.BlockedNumberContract.isBlocked(context, address)
     }.getOrDefault(false)
-    if (systemBlocked) return tr(R.string.zablokowany_w_systemie)
+    if (systemBlocked) return BlockVerdict(tr(R.string.zablokowany_w_systemie))
+    if (checkSpam && s.spamFilter && !known && SpamFilter.isSpam(body) && !s.isTrusted(address) && !MessageStore(context).hasSentTo(address)) {
+        return BlockVerdict(tr(R.string.podejrzenie_spamu), spam = true)
+    }
     return null
 }
 
@@ -68,7 +74,8 @@ class SmsDeliverReceiver : BroadcastReceiver() {
                 val sent = list.first().timestampMillis
                 val reason = blockReason(context, address, body)
                 if (reason != null) {
-                    Settings.get(context).addBlockedLog(BlockedLogEntry(address, body, System.currentTimeMillis(), reason))
+                    Settings.get(context).addBlockedLog(BlockedLogEntry(address, body, System.currentTimeMillis(), reason.reason, reason.spam))
+                    if (reason.spam) Notifier.showSpamStopped(context, address)
                     return@forEach
                 }
                 // Wiadomość klasy 0 („flash”) – zapisujemy jak zwykłą, ale powiadomienie też się pojawi.
@@ -76,6 +83,8 @@ class SmsDeliverReceiver : BroadcastReceiver() {
                 val threadId = runCatching {
                     context.contentResolver.query(uri, arrayOf("thread_id"), null, null, null)?.use { c -> if (c.moveToFirst()) c.getLong(0) else null }
                 }.getOrNull() ?: return@forEach
+                // Nowa wiadomość od razu wyciąga rozmowę z kosza, zanim zadziała jego czyszczenie.
+                Settings.get(context).toggleTrashed(listOf(threadId), false)
                 Notifier.showIncoming(context, threadId)
             }
         }
@@ -89,6 +98,7 @@ class SmsStatusReceiver : BroadcastReceiver() {
         val part = intent.getIntExtra(EXTRA_PART, 0)
         val total = intent.getIntExtra(EXTRA_PARTS, 1)
         val code = resultCode
+        val scheduled = intent.getBooleanExtra(MessageSender.EXTRA_SCHEDULED, false)
         async {
             val store = MessageStore(context)
             when (intent.action) {
@@ -96,10 +106,15 @@ class SmsStatusReceiver : BroadcastReceiver() {
                     if (code == Activity.RESULT_OK) {
                         if (part == total - 1 && currentType(context, uri) != Telephony.Sms.MESSAGE_TYPE_FAILED) {
                             store.setSmsType(uri, Telephony.Sms.MESSAGE_TYPE_SENT)
+                            if (scheduled) Notifier.threadOf(context, uri)?.let { id ->
+                                Notifier.showScheduledSent(context, id, Contacts.title(context, store.threadAddresses(id)))
+                            }
                         }
                     } else {
+                        // Zawieść może dowolna część; powiadomienie wystarczy jedno.
+                        val already = currentType(context, uri) == Telephony.Sms.MESSAGE_TYPE_FAILED
                         store.setSmsType(uri, Telephony.Sms.MESSAGE_TYPE_FAILED)
-                        if (part == 0 || total == 1) Notifier.showFailed(context, uri, errorText(code))
+                        if (!already) Notifier.showFailed(context, uri, errorText(code), force = scheduled)
                     }
                 }
                 MessageSender.ACTION_DELIVERED -> {
@@ -149,7 +164,9 @@ class HeadlessSmsSendService : Service() {
         val recipients = intent?.data?.schemeSpecificPart?.substringBefore('?')?.split(',', ';')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
         if (!text.isNullOrBlank() && recipients.isNotEmpty()) {
             receiverScope.launch {
-                runCatching { MessageSender.send(applicationContext, recipients, text) }
+                runCatching { MessageSender.send(applicationContext, recipients, text) }.onFailure { e ->
+                    if (e is NotSentException) Notifier.showFailed(applicationContext, e.threadId, e.message ?: tr(R.string.nie_udalo_sie_wyslac), force = true)
+                }
                 stopSelf(startId)
             }
         } else {
