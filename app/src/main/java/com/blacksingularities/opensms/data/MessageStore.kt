@@ -387,14 +387,6 @@ class MessageStore(context: Context) {
         const val M_NOTIFICATION_IND = 130
         const val M_RETRIEVE_CONF = 132
 
-        /** Stan z raportu MMS (X-Mms-Status): 0x81 – odebrana, 0x80/0x82/0x84 – wygasła, odrzucona, nieobsłużona. */
-        fun mmsDelivery(requested: Boolean, status: Int): Delivery = when {
-            status == 0x81 -> Delivery.DELIVERED
-            status == 0x80 || status == 0x82 || status == 0x84 -> Delivery.FAILED
-            requested -> Delivery.PENDING
-            else -> Delivery.NONE
-        }
-
         fun smsBox(type: Int): Box = when (type) {
             Telephony.Sms.MESSAGE_TYPE_INBOX -> Box.INBOX
             Telephony.Sms.MESSAGE_TYPE_SENT -> Box.SENT

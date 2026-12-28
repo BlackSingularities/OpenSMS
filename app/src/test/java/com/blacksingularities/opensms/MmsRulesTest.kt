@@ -1,7 +1,7 @@
 package com.blacksingularities.opensms
 
 import com.blacksingularities.opensms.data.Delivery
-import com.blacksingularities.opensms.data.MessageStore
+import com.blacksingularities.opensms.data.mmsDelivery
 import com.blacksingularities.opensms.data.deliveryOf
 import com.blacksingularities.opensms.mms.MmsRetry
 import com.blacksingularities.opensms.mms.maxVideoSeconds
@@ -67,9 +67,9 @@ class MmsRulesTest {
 
     @Test
     fun `stan mms z kolumn bazy`() {
-        assertEquals(Delivery.NONE, MessageStore.mmsDelivery(false, 0))
-        assertEquals(Delivery.PENDING, MessageStore.mmsDelivery(true, 0))
-        assertEquals(Delivery.DELIVERED, MessageStore.mmsDelivery(true, 0x81))
-        assertEquals(Delivery.FAILED, MessageStore.mmsDelivery(true, 0x80))
+        assertEquals(Delivery.NONE, mmsDelivery(false, 0))
+        assertEquals(Delivery.PENDING, mmsDelivery(true, 0))
+        assertEquals(Delivery.DELIVERED, mmsDelivery(true, 0x81))
+        assertEquals(Delivery.FAILED, mmsDelivery(true, 0x80))
     }
 }
